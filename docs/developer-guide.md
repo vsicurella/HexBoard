@@ -92,6 +92,7 @@ The main sections are marked with `// @...` tags in `src/HexBoard.ino`:
 - `@init`: headers, macros, forward declarations
 - `@helpers`: small utility functions
 - `@defaults`: editable runtime defaults
+- `@gralMath`: integer math for Erv Wilson's generalized keyboard ("Gral") model — MOS sizes, hex lattice step vectors, and generator-chain color groups from period/generator/size/offset parameters
 - `@microtonal`: tuning definitions, envelope metadata, custom EDO support
 - `@layout`: isomorphic layout definitions
 - `@scales`: scale definitions

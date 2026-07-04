@@ -543,6 +543,259 @@ void syncLedCurrentLimit() {
     overloading the MIDI message queue.
   */
 #define CC_MSG_COOLDOWN_MICROSECONDS 16667
+// @gralMath
+/*
+    "Gral" refers to Erv Wilson's generalized keyboard scheme.
+    A rank-2 scale structure is described by four whole numbers:
+      Period    - how many unique scale degrees exist before notes repeat
+      Generator - the scale degree that is stacked to build the scale
+      Size      - how many generators are stacked up from the root
+                  to form the nominal ("white key") scale
+      Offset    - how many of those generators are stacked below the
+                  root instead of above it (0 .. Size - 1)
+    From these we derive the two lattice vectors that lay the scale
+    isomorphically on the hex grid, and the generator-chain groups
+    used to color the keys (group 0 = the nominal scale).
+
+    Integer-only port of the MosScaleCircleComponent reference
+    (ScaleStructure.cpp / Common.h), simplified: no fractional
+    periods (period factors), no MODMOS chroma alterations, and no
+    interactive group resizing. If those are wanted later, they hook
+    into mosProperties() (period factors) and degreeGroups()
+    (alterations / custom group sizes) respectively.
+
+    Note: the reference calculateStepSizes() has copy-paste bugs in
+    its Y branch (setX where setY is intended); the port below uses
+    the corrected symmetric form, validated against the factory
+    layout table (e.g. 12 EDO generator 7 size 7 -> Janko {1, -2}).
+  */
+namespace gral {
+
+constexpr int GRAL_MAX_PERIOD = 87;  // == MAX_SCALE_DIVISIONS
+constexpr int GRAL_MAX_ENTRIES = GRAL_MAX_PERIOD + 1;
+
+struct Vectors {
+  int16_t acrossSteps;  // scale steps moving one hex to the right
+  int16_t dnLeftSteps;  // scale steps moving one hex down-left (= -upRightSteps)
+};
+
+// One entry per "keyboard type" (valid MOS size) for a generator/period pair.
+struct MosInfo {
+  uint8_t count;
+  uint8_t sizes[GRAL_MAX_ENTRIES];  // ascending; last == period / gcd(period, generator)
+  int16_t gx[GRAL_MAX_ENTRIES];     // generator lattice coordinate
+  int16_t gy[GRAL_MAX_ENTRIES];
+  int16_t px[GRAL_MAX_ENTRIES];     // period lattice coordinate
+  int16_t py[GRAL_MAX_ENTRIES];
+};
+
+inline int gcdOf(int a, int b) {
+  if (a < 0) a = -a;
+  if (b < 0) b = -b;
+  while (b != 0) {
+    int t = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
+
+inline bool isCoprime(int a, int b) {
+  return gcdOf(a, b) == 1;
+}
+
+// Modular inverse of a mod m via extended Euclid; -1 if it does not exist.
+inline int modInverse(int a, int m) {
+  if (m < 1) return -1;
+  int t = 0, newT = 1;
+  int r = m, newR = ((a % m) + m) % m;
+  while (newR != 0) {
+    int q = r / newR;
+    int tmp = t - q * newT;
+    t = newT;
+    newT = tmp;
+    tmp = r - q * newR;
+    r = newR;
+    newR = tmp;
+  }
+  if (r != 1) return -1;
+  return ((t % m) + m) % m;
+}
+
+/*
+    Continued-fraction convergents of generator/period, walked with the
+    Stern-Brocot recurrence to enumerate every keyboard type (MOS size)
+    with its period/generator lattice coordinates. Faithful port of
+    ScaleStructure::calculateProperties(), using exact integer Euclid
+    instead of the reference's floating-point continued fraction.
+  */
+inline bool mosProperties(int period, int generator, MosInfo& out) {
+  out.count = 0;
+  if (period < 2 || period > GRAL_MAX_PERIOD) return false;
+  if (generator < 1 || generator >= period) return false;
+
+  // integer continued fraction of generator/period
+  uint8_t cf[GRAL_MAX_ENTRIES];
+  uint8_t cfLen = 0;
+  int num = generator, den = period;
+  while (den != 0 && cfLen < GRAL_MAX_ENTRIES) {
+    cf[cfLen++] = static_cast<uint8_t>(num / den);
+    int r = num % den;
+    num = den;
+    den = r;
+  }
+
+  // packet = { a, b, c } = { gp, parent2, gp + parent2 }
+  int ax = cf[0], ay = 1;  // gp
+  int bx = 1, by = 0;      // parent2
+  int cx = ax + bx, cy = ay + by;
+
+  auto push = [&out](int pax, int pay, int pbx, int pby, int size) {
+    if (out.count > 0 && out.sizes[out.count - 1] == size) return;  // seed duplicate
+    if (out.count >= GRAL_MAX_ENTRIES) return;
+    // generator coord = x components of (a, b); period coord = y components
+    out.gx[out.count] = static_cast<int16_t>(pax);
+    out.gy[out.count] = static_cast<int16_t>(pbx);
+    out.px[out.count] = static_cast<int16_t>(pay);
+    out.py[out.count] = static_cast<int16_t>(pby);
+    out.sizes[out.count] = static_cast<uint8_t>(size);
+    out.count++;
+  };
+
+  push(ax, ay, bx, by, cy);
+  for (uint8_t i = 1; i < cfLen; i++) {
+    for (uint8_t d = 0; d < cf[i]; d++) {
+      push(ax, ay, bx, by, cy);
+      int p1x = ax, p1y = ay;
+      int p2x = bx, p2y = by;
+      if (i % 2 == 0) {  // even index: parent1 becomes previous result
+        p1x = cx;
+        p1y = cy;
+      } else {  // odd index: parent2 becomes previous result
+        p2x = cx;
+        p2y = cy;
+      }
+      ax = p1x;
+      ay = p1y;
+      bx = p2x;
+      by = p2y;
+      cx = ax + bx;
+      cy = ay + by;
+    }
+  }
+  return out.count > 0;
+}
+
+// Nearest valid MOS size to the desired value (ties resolve upward).
+inline uint8_t snapSize(const MosInfo& info, int desired) {
+  if (info.count == 0) return 0;
+  uint8_t best = info.sizes[0];
+  int bestDist = desired - best;
+  if (bestDist < 0) bestDist = -bestDist;
+  for (uint8_t i = 1; i < info.count; i++) {
+    int dist = desired - info.sizes[i];
+    if (dist < 0) dist = -dist;
+    if (dist <= bestDist) {  // <= prefers the larger size on ties
+      best = info.sizes[i];
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+/*
+    The two hex-lattice vectors for the keyboard type whose nominal
+    scale has `size` notes. Corrected port of calculateStepSizes().
+    Returns false if `size` is not a valid MOS size for this pair.
+  */
+inline bool vectorsForSize(int period, int generator, int size, Vectors& out) {
+  MosInfo info;
+  if (!mosProperties(period, generator, info)) return false;
+  for (uint8_t i = 0; i < info.count; i++) {
+    if (info.sizes[i] != size) continue;
+    int gX = info.gx[i], gY = info.gy[i];
+    int pX = info.px[i], pY = info.py[i];
+    int x, y;
+    // horizontal step (one hex to the right)
+    if (pY == gY) x = period - generator;
+    else if (pY == 0) x = period;
+    else if (gY == 0) x = generator;
+    else x = period * gY - generator * pY;
+    // upward-right step
+    if (pX == gX) y = period - generator;
+    else if (pX == 0) y = period;
+    else if (gX == 0) y = generator;
+    else y = generator * pX - period * gX;
+    out.acrossSteps = static_cast<int16_t>(x);
+    out.dnLeftSteps = static_cast<int16_t>(-y);  // HexBoard's y axis points down-left
+    return true;
+  }
+  return false;
+}
+
+/*
+    Split the generator chain into color groups. Group 0 holds the
+    `size` nominal ("white key") degrees; the remaining degrees are
+    chunked greedily by the largest valid MOS size that fits, which
+    reproduces the natural accidental tiers (e.g. 12 EDO size 7 ->
+    groups of 7 + 5). `offset` rotates the chain so that `offset`
+    generators sit below the root. Writes the group index of every
+    degree into groupOfDegree[] (size >= period) and each group's
+    size into groupSizes[] (size >= maxGroups).
+    Returns the group count, or 0 if generator and period are not
+    coprime (the chain would not visit every degree).
+  */
+inline uint8_t degreeGroups(int period, int generator, int size, int offset,
+                            uint8_t groupOfDegree[], uint8_t groupSizes[],
+                            uint8_t maxGroups) {
+  if (period < 2 || period > GRAL_MAX_PERIOD) return 0;
+  if (generator < 1 || generator >= period) return 0;
+  if (!isCoprime(period, generator)) return 0;
+  if (size < 1 || size > period || maxGroups < 1) return 0;
+
+  MosInfo info;
+  mosProperties(period, generator, info);
+
+  uint8_t count = 0;
+  groupSizes[count++] = static_cast<uint8_t>(size);
+  int remaining = period - size;
+  while (remaining > 0 && count < maxGroups) {
+    int chunk = remaining;
+    for (int i = info.count - 1; i >= 0; i--) {
+      if (info.sizes[i] <= remaining) {
+        chunk = info.sizes[i];
+        break;
+      }
+    }
+    groupSizes[count++] = static_cast<uint8_t>(chunk);
+    remaining -= chunk;
+  }
+  if (remaining > 0) {  // ran out of group slots; absorb the tail
+    groupSizes[count - 1] = static_cast<uint8_t>(groupSizes[count - 1] + remaining);
+  }
+
+  int ind = 0;
+  for (uint8_t g = 0; g < count; g++) {
+    for (int gi = 0; gi < groupSizes[g]; gi++) {
+      int pos = ((ind + gi - offset) % period + period) % period;
+      int degree = (pos * generator) % period;
+      groupOfDegree[degree] = g;
+    }
+    ind += groupSizes[g];
+  }
+  return count;
+}
+
+// Position of a degree along the generator chain (0 = root), or -1
+// if generator and period are not coprime. Replaces per-tuning
+// hand-coded circle-of-fifths tables.
+inline int chainIndexOfDegree(int period, int generator, int degree) {
+  int inv = modInverse(generator, period);
+  if (inv < 0) return -1;
+  return static_cast<int>((static_cast<long>(((degree % period) + period) % period) * inv) % period);
+}
+
+}  // namespace gral
 /*
     This class provides the seed values
     needed to map buttons to note frequencies
@@ -1386,6 +1639,38 @@ presetDef current = {
 bool debugMessages = true;
 // Macro avoids constructing std::string arguments when debugMessages is false
 #define sendToLog(msg) do { if (debugMessages) { Serial.println((std::string(msg)).c_str()); } } while(0)
+/*
+    Sanity checks for the @gralMath port, logged over serial when
+    debug is enabled. Expected values are cross-checked against the
+    factory layout table and the host-side test suite.
+  */
+void gralSelfTest() {
+  if (!debugMessages) return;
+  int fails = 0;
+  gral::Vectors v;
+  if (!(gral::vectorsForSize(12, 7, 7, v) && v.acrossSteps == 1 && v.dnLeftSteps == -2)) fails++;   // Janko
+  if (!(gral::vectorsForSize(12, 7, 12, v) && v.acrossSteps == 1 && v.dnLeftSteps == -1)) fails++;  // chromatic
+  if (!(gral::vectorsForSize(22, 13, 7, v) && v.acrossSteps == 1 && v.dnLeftSteps == -4)) fails++;  // superpyth
+  if (!(gral::vectorsForSize(22, 3, 7, v) && v.acrossSteps == 4 && v.dnLeftSteps == -3)) fails++;   // porcupine
+  uint8_t grp[gral::GRAL_MAX_PERIOD];
+  uint8_t gsz[16];
+  uint8_t n = gral::degreeGroups(12, 7, 7, 1, grp, gsz, 16);
+  if (n != 2 || gsz[0] != 7 || gsz[1] != 5) fails++;
+  const uint8_t white[7] = { 0, 2, 4, 5, 7, 9, 11 };  // major scale from offset 1
+  for (uint8_t i = 0; i < 7; i++) {
+    if (grp[white[i]] != 0) {
+      fails++;
+      break;
+    }
+  }
+  if (gral::degreeGroups(12, 4, 3, 0, grp, gsz, 16) != 0) fails++;  // non-coprime
+  if (gral::chainIndexOfDegree(12, 7, 5) != 11) fails++;
+  if (fails == 0) {
+    sendToLog("Gral self-test passed.");
+  } else {
+    sendToLog("Gral self-test FAILED: " + std::to_string(fails) + " checks.");
+  }
+}
 /*
     ISR cycle profiling — lightweight timing measurement for the
     audio poll() interrupt. Tracks min/max/average microseconds
@@ -9855,6 +10140,7 @@ void setup() {
   setupHardware();
   syncSettingsToRuntime();
   recomputePitchBendFactor();
+  gralSelfTest();  // no-op unless serial debug is enabled
   runBootLedSelfCheck();
 }
 void loop() {        // run on first core

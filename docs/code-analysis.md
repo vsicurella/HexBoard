@@ -44,6 +44,7 @@ The current source uses these section tags and blocks:
 | `@init` | includes, platform macros, forward declarations |
 | `@helpers` | utility helpers such as positive modulo and MIDI mapping helpers |
 | `@defaults` | runtime defaults and option constants |
+| `@gralMath` | `namespace gral`: integer-only MOS/generalized-keyboard math (continued-fraction convergents, lattice step vectors, generator-chain degree groups); self-test in `gralSelfTest()` under `@diagnostics` |
 | `@microtonal` | tuning definitions, waveform metadata, custom EDO support |
 | `@layout` | isomorphic layout definitions |
 | `@scales` | scale definitions |
