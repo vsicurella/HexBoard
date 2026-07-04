@@ -2171,6 +2171,10 @@ volatile uint32_t audioIsrTicks = 0;
 // re-arming itself), the heartbeat will show these change.
 volatile uint32_t canaryBefore = 0xAA55AA55;
 volatile uint32_t canaryAfter = 0x5AA55AA5;
+// Core 1's remaining stack headroom, sampled from loop1(); if this
+// approaches zero (or goes wild) with the buzzer active, the audio
+// ISR is overflowing core 1's stack into neighboring memory.
+volatile int32_t core1FreeStack = -1;
 
 void gralSelfTest() {
   if (!debugMessages) return;
@@ -11892,7 +11896,13 @@ void loop() {        // run on first core
       Serial.print(" as=");
       Serial.print(autoSave ? 1 : 0);
       Serial.print(" trace=");
-      Serial.println(traceLoopsRemaining);
+      Serial.print(traceLoopsRemaining);
+      Serial.print(" s0=");
+      Serial.print(rp2040.getFreeStack());
+      Serial.print(" s1=");
+      Serial.print(core1FreeStack);
+      Serial.print(" heap=");
+      Serial.println(rp2040.getFreeHeap());
       Serial.flush();
     }
   }
@@ -11903,6 +11913,9 @@ void setup1() {  // set up on second core
 }
 void loop1() {  // run on second core
   core1LoopTicks = core1LoopTicks + 1;  // liveness breadcrumb (TEMPORARY diagnostic)
+  if ((core1LoopTicks & 0xFFFF) == 0) {
+    core1FreeStack = rp2040.getFreeStack();  // sampled occasionally; cheap enough
+  }
   if (delegatedControl) {
     processIncomingMIDIDelegated();
   }
