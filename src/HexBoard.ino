@@ -85,6 +85,7 @@ constexpr byte SCLPIN = 17;
 #include "LittleFS.h"  // code to use a portion of the 16MB flash chip space as a file system
 #include "pico/time.h" // Allows me to set delays that don't disable interrupts
 #include "hardware/structs/sio.h" // For fast GPIO read/write
+#include "hardware/watchdog.h" // TEMPORARY: hard-fault capture for freeze diagnostics
 
 enum class EnvelopeCommand : uint8_t;
 enum class SettingKey : uint8_t;
@@ -2175,6 +2176,39 @@ volatile uint32_t canaryAfter = 0x5AA55AA5;
 // approaches zero (or goes wild) with the buzzer active, the audio
 // ISR is overflowing core 1's stack into neighboring memory.
 volatile int32_t core1FreeStack = -1;
+
+/*
+    TEMPORARY freeze diagnostic: catch hard faults on either core,
+    stash the faulting PC/LR and core number in watchdog scratch
+    registers (which survive reset), and reboot. reportLastFault()
+    prints the stash on the next boot so the exact faulting
+    instruction can be decoded from the ELF with addr2line.
+  */
+constexpr uint32_t FAULT_MAGIC = 0xDEADFA11;
+extern "C" void isr_hardfault() {
+  uint32_t* stackedFrame;
+  __asm volatile("mrs %0, msp" : "=r"(stackedFrame));
+  watchdog_hw->scratch[4] = FAULT_MAGIC;
+  watchdog_hw->scratch[5] = stackedFrame[6];  // stacked PC at fault time
+  watchdog_hw->scratch[6] = stackedFrame[5];  // stacked LR
+  watchdog_hw->scratch[7] = sio_hw->cpuid;    // which core faulted
+  watchdog_reboot(0, 0, 10);
+  while (true) {
+    tight_loop_contents();
+  }
+}
+void reportLastFault() {
+  if (watchdog_hw->scratch[4] == FAULT_MAGIC) {
+    Serial.print("*** HARDFAULT on core ");
+    Serial.print(watchdog_hw->scratch[7]);
+    Serial.print(" PC=0x");
+    Serial.print(watchdog_hw->scratch[5], HEX);
+    Serial.print(" LR=0x");
+    Serial.println(watchdog_hw->scratch[6], HEX);
+    Serial.flush();
+    watchdog_hw->scratch[4] = 0;
+  }
+}
 
 void gralSelfTest() {
   if (!debugMessages) return;
@@ -11816,6 +11850,7 @@ void setup() {
     }
   }
   setupFileSystem();
+  reportLastFault();  // TEMPORARY: print any hard fault captured before the last reboot
   Wire.setSDA(SDAPIN);
   Wire.setSCL(SCLPIN);
   setupPins();
