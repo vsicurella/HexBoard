@@ -4597,7 +4597,7 @@ constexpr int32_t METRONOME_BEEP_LEVEL = SHAPE_CLAMP / 3;
 // written to the buzzer pin stays 0. If the freeze disappears with
 // this on, the trigger is the physical PWM output on GPIO23, not the
 // code; if it persists, the trigger is in the piezo math path.
-#define PIEZO_OUTPUT_MUTED_FOR_DIAGNOSIS 1
+#define PIEZO_OUTPUT_MUTED_FOR_DIAGNOSIS 0
 
 inline void RAM_FUNC(writeAudioOutputLevels)(uint16_t piezoLevel, uint16_t jackLevel) {
   if (audioD & AUDIO_PIEZO) {
