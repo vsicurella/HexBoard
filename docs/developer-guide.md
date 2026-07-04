@@ -125,9 +125,9 @@ The main musical path looks like this:
 
 The mapping path looks like this:
 
-1. `applyLayout()` computes `stepsFromC` per playable button
-2. `applyScale()` marks each button `inScale`
-3. `assignPitches()` computes MIDI note, channel, bend, and frequency
+1. `applyLayout()` computes `stepsFromRoot` and the cached scale `degree` per playable button, anchored at `performState.rootHex`
+2. `applyScale()` marks each button `inScale` from the `scaleState` degree bitmask
+3. `assignPitches()` computes MIDI note, channel, bend, and frequency from the tuning's cents table and `performState.rootFrequencyHz`
 
 That ordering matters. If you change the layout or tuning and only call one of those functions, your runtime state will drift out of sync.
 
@@ -452,18 +452,19 @@ During `ANIMATE_MIDI_IN`, LED refresh can be briefly deferred by `shouldDeferMid
 7. Decide whether it needs a preview callback
 8. Decide which post-change function keeps runtime state consistent
 
-### Add a new tuning
+### Add a new factory tuning
 
-1. Extend the tuning definitions
-2. Add or generate compatible layouts
-3. Add compatible scales if needed
-4. Verify `showOnlyValidLayoutChoices()`, `showOnlyValidScaleChoices()`, and key spinner logic still behave
+1. Extend `factoryTunings[]` (name, divisions, step cents) and the `TUNING_*` indices
+2. Add its palette mapping in `paletteIndexOfTuning[]` (or `-1` for rainbow fallback)
+3. Add or generate compatible layouts
+4. Add compatible scales if needed
+5. Verify `showOnlyValidLayoutChoices()` and `showOnlyValidScaleChoices()` still behave
 
-### Add a new layout
+### Add a new factory layout
 
 1. Add it to `layoutOptions`
 2. Ensure its tuning index is correct
-3. Verify `hexMiddleC`, `acrossSteps`, and `dnLeftSteps`
+3. Verify `hexMiddleC` (the default root hex), `acrossSteps`, and `dnLeftSteps`
 4. Re-test `applyLayout()` with rotation and mirror options
 
 ### Add a new scale

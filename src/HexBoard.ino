@@ -136,7 +136,6 @@ void menuHome();
 void menuSynthOptionsHome();
 void showOnlyValidLayoutChoices();
 void showOnlyValidScaleChoices();
-void showOnlyValidKeyChoices();
 void updateLayoutAndRotate();
 void setupHardware();
 uint32_t RAM_FUNC(getLEDcode)(colorDef c);
@@ -293,7 +292,6 @@ bool useDynamicJustIntonation = false;
 int transposeSteps = 0;
 bool scaleLock = false;
 bool perceptual = true;
-bool paletteBeginsAtKeyCenter = true;
 byte animationFPS = 32;  // actually frames per 2^20 microseconds. close enough to 30fps
 
 byte wheelMode = 0;  // standard vs. fine tune mode
@@ -359,6 +357,7 @@ constexpr byte PIANO_ALT_COLOR_MODE = 4;
 constexpr byte PIANO_COLOR_MODE = 5;
 constexpr byte PIANO_INCANDESCENT_COLOR_MODE = 6;
 constexpr byte DIATONIC_COLOR_MODE = 7;
+constexpr byte CUSTOM_COLOR_MODE = 8;  // reads the user-edited degree color table as-is
 byte colorMode = RAINBOW_MODE;
 bool bootAnimationEnabled = true;
 
@@ -796,42 +795,6 @@ inline int chainIndexOfDegree(int period, int generator, int degree) {
 }
 
 }  // namespace gral
-/*
-    This class provides the seed values
-    needed to map buttons to note frequencies
-    and palette colors, and to populate
-    the menu with correct key names and
-    scale choices, for a given equal step
-    tuning system.
-  */
-class tuningDef {
-public:
-  std::string name;  // limit is 17 characters for GEM menu
-  byte cycleLength;  // steps before period/cycle/octave repeats
-  float stepSize;    // in cents, 100 = "normal" semitone.
-  SelectOptionInt keyChoices[MAX_SCALE_DIVISIONS];
-  int spanCtoA() {
-    return keyChoices[0].val_int;
-  }
-};
-/*
-    Note that for all practical musical purposes,
-    expressing step sizes to six significant figures is
-    sufficient to eliminate any detectable tuning artifacts
-    due to rounding.
-
-    The note names are formatted in an array specifically to
-    match the format needed for the GEM Menu to accept directly
-    as a spinner selection item. The number next to the note name
-    is the number of steps from the anchor note A that key is.
-
-    There are other ways the tuning could be calculated.
-    Some microtonal players choose an anchor note
-    other than A 440. Future versions will allow for
-    more flexibility in anchor selection, which will also
-    change the implementation of key options.
-  */
-
 constexpr std::array<uint32_t, 20> envelopeTimeMicrosOptions = {
   0, 5000, 10000, 15000, 20000, 30000, 50000, 75000, 100000, 150000,
   200000, 300000, 500000, 750000, 1000000, 1500000, 2000000, 2500000,
@@ -881,34 +844,6 @@ void updateEnvelopeParamsFromValues(EnvelopeParams& params,
                                     uint8_t& releaseIndex,
                                     std::array<uint16_t, ENVELOPE_RELEASE_INCREMENT_BUCKETS>& releaseTable);
 
-/*
-    Sko: I felt like maximizing precision for just intonation purposes.
-    Values are precalculated by compiler, and MIDI 2.0 or later might benefit from it
-  */
-tuningDef tuningOptions[] = {
-  { "12 EDO (Normal)", 12, 100.000, { { "C", -9 }, { "C#", -8 }, { "D", -7 }, { "Eb", -6 }, { "E", -5 }, { "F", -4 }, { "F#", -3 }, { "G", -2 }, { "G#", -1 }, { "A", 0 }, { "Bb", 1 }, { "B", 2 } } },
-  { "12 TET 34 ZPI", 12, 99.8071807833375, { { "C", -9 }, { "C#", -8 }, { "D", -7 }, { "Eb", -6 }, { "E", -5 }, { "F", -4 }, { "F#", -3 }, { "G", -2 }, { "G#", -1 }, { "A", 0 }, { "Bb", 1 }, { "B", 2 } } },
-  { "17 EDO", 17, 1200.0 / 17.0, { { "C", -13 }, { "Db", -12 }, { "C#", -11 }, { "D", -10 }, { "Eb", -9 }, { "D#", -8 }, { "E", -7 }, { "F", -6 }, { "Gb", -5 }, { "F#", -4 }, { "G", -3 }, { "Ab", -2 }, { "G#", -1 }, { "A", 0 }, { "Bb", 1 }, { "A#", 2 }, { "B", 3 } } },
-  { "19 EDO", 19, 1200.0 / 19.0, { { "C", -14 }, { "C#", -13 }, { "Db", -12 }, { "D", -11 }, { "D#", -10 }, { "Eb", -9 }, { "E", -8 }, { "E#", -7 }, { "F", -6 }, { "F#", -5 }, { "Gb", -4 }, { "G", -3 }, { "G#", -2 }, { "Ab", -1 }, { "A", 0 }, { "A#", 1 }, { "Bb", 2 }, { "B", 3 }, { "Cb", 4 } } },
-  { "22 EDO", 22, 1200.0 / 22.0, { { " C", -17 }, { "^C", -16 }, { "vC#", -15 }, { "vD", -14 }, { " D", -13 }, { "^D", -12 }, { "^Eb", -11 }, { "vE", -10 }, { " E", -9 }, { " F", -8 }, { "^F", -7 }, { "vF#", -6 }, { "vG", -5 }, { " G", -4 }, { "^G", -3 }, { "vG#", -2 }, { "vA", -1 }, { " A", 0 }, { "^A", 1 }, { "^Bb", 2 }, { "vB", 3 }, { " B", 4 } } },
-  { "24 EDO", 24, 1200.0 / 24.0, { { "C", -18 }, { "C+", -17 }, { "C#", -16 }, { "Dd", -15 }, { "D", -14 }, { "D+", -13 }, { "Eb", -12 }, { "Ed", -11 }, { "E", -10 }, { "E+", -9 }, { "F", -8 }, { "F+", -7 }, { "F#", -6 }, { "Gd", -5 }, { "G", -4 }, { "G+", -3 }, { "G#", -2 }, { "Ad", -1 }, { "A", 0 }, { "A+", 1 }, { "Bb", 2 }, { "Bd", 3 }, { "B", 4 }, { "Cd", 5 } } },
-  { "31 EDO", 31, 1200.0 / 31.0, { { "C", -23 }, { "C+", -22 }, { "C#", -21 }, { "Db", -20 }, { "Dd", -19 }, { "D", -18 }, { "D+", -17 }, { "D#", -16 }, { "Eb", -15 }, { "Ed", -14 }, { "E", -13 }, { "E+", -12 }, { "Fd", -11 }, { "F", -10 }, { "F+", -9 }, { "F#", -8 }, { "Gb", -7 }, { "Gd", -6 }, { "G", -5 }, { "G+", -4 }, { "G#", -3 }, { "Ab", -2 }, { "Ad", -1 }, { "A", 0 }, { "A+", 1 }, { "A#", 2 }, { "Bb", 3 }, { "Bd", 4 }, { "B", 5 }, { "B+", 6 }, { "Cd", 7 } } },
-  { "31 TET 127 ZPI", 31, 1200.0 / 30.9783816349790, { { "C", -23 }, { "C+", -22 }, { "C#", -21 }, { "Db", -20 }, { "Dd", -19 }, { "D", -18 }, { "D+", -17 }, { "D#", -16 }, { "Eb", -15 }, { "Ed", -14 }, { "E", -13 }, { "E+", -12 }, { "Fd", -11 }, { "F", -10 }, { "F+", -9 }, { "F#", -8 }, { "Gb", -7 }, { "Gd", -6 }, { "G", -5 }, { "G+", -4 }, { "G#", -3 }, { "Ab", -2 }, { "Ad", -1 }, { "A", 0 }, { "A+", 1 }, { "A#", 2 }, { "Bb", 3 }, { "Bd", 4 }, { "B", 5 }, { "B+", 6 }, { "Cd", 7 } } },
-  { "41 EDO", 41, 1200.0 / 41.0, { { " C", -31 }, { "^C", -30 }, { " C+", -29 }, { " Db", -28 }, { " C#", -27 }, { " Dd", -26 }, { "vD", -24 }, { " D", -24 }, { "^D", -23 }, { " D+", -22 }, { " Eb", -21 }, { " D#", -20 }, { " Ed", -19 }, { "vE", -18 }, { " E", -17 }, { "^E", -16 }, { "vF", -15 }, { " F", -14 }, { "^F", -13 }, { " F+", -12 }, { " Gb", -11 }, { " F#", -10 }, { " Gd", -9 }, { "vG", -8 }, { " G", -7 }, { "^G", -6 }, { " G+", -5 }, { " Ab", -4 }, { " G#", -3 }, { " Ad", -2 }, { "vA", -1 }, { " A", 0 }, { "^A", 1 }, { " A+", 2 }, { " Bb", 3 }, { " A#", 4 }, { " Bd", 5 }, { "vB", 6 }, { " B", 7 }, { "^B", 8 }, { "vC", 9 } } },
-  { "43 EDO", 43, 1200.0 / 43.0, { { " C", -32 }, { "C+1", -31 }, { "C+2", -30 }, { "C+3", -29 }, { "C+4", -28 }, { "C+5", -27 }, { "C+6", -26 }, { " D", -25 }, { "D+1", -24 }, { "D+2", -23 }, { "D+3", -22 }, { "D+4", -21 }, { "D+5", -20 }, { "D+6", -19 }, { " E", -18 }, { "E+1", -17 }, { "E+2", -16 }, { "E+3", -15 }, { " F", -14 }, { "F+1", -13 }, { "F+2", -12 }, { "F+3", -11 }, { "F+4", -10 }, { "F+5", -9 }, { "F+6", -8 }, { " G", -7 }, { "G+1", -6 }, { "G+2", -5 }, { "G+3", -4 }, { "G+4", -3 }, { "G+5", -2 }, { "G+6", -1 }, { " A", 0 }, { "A+1", 1 }, { "A+2", 2 }, { "A+3", 3 }, { "A+4", 4 }, { "A+5", 5 }, { "A+6", 6 }, { " B", 7 }, { "B+1", 8 }, { "B+2", 9 }, { "B+3", 10 }, { "B+4", 11 } } },
-  { "46 EDO", 46, 1200.0 / 46.0, { { " C", -35 }, { "C+1", -34 }, { "C+2", -33 }, { "C+3", -32 }, { "C+4", -31 }, { "C+5", -30 }, { "C+6", -29 }, { "C+7", -28 }, { " D", -27 }, { "D+1", -26 }, { "D+2", -25 }, { "D+3", -24 }, { "D+4", -23 }, { "D+5", -22 }, { "D+6", -21 }, { "D+7", -20 }, { " E", -19 }, { "E+1", -18 }, { "E+2", -17 }, { " F", -16 }, { "F+1", -15 }, { "F+2", -14 }, { "F+3", -13 }, { "F+4", -12 }, { "F+5", -11 }, { "F+6", -10 }, { "F+7", -9 }, { " G", -8 }, { "G+1", -7 }, { "G+2", -6 }, { "G+3", -5 }, { "G+4", -4 }, { "G+5", -3 }, { "G+6", -2 }, { "G+7", -1 }, { " A", 0 }, { "A+1", 1 }, { "A+2", 2 }, { "A+3", 3 }, { "A+4", 4 }, { "A+5", 5 }, { "A+6", 6 }, { "A+7", 7 }, { " B", 8 }, { "B+1", 9 }, { "B+2", 10 } } },
-  { "53 EDO", 53, 1200.0 / 53.0, { { " C", -40 }, { "^C", -39 }, { ">C", -38 }, { "vDb", -37 }, { "Db", -36 }, { " C#", -35 }, { "^C#", -34 }, { "<D", -33 }, { "vD", -32 }, { " D", -31 }, { "^D", -30 }, { ">D", -29 }, { "vEb", -28 }, { "Eb", -27 }, { " D#", -26 }, { "^D#", -25 }, { "<E", -24 }, { "vE", -23 }, { " E", -22 }, { "^E", -21 }, { ">E", -20 }, { "vF", -19 }, { " F", -18 }, { "^F", -17 }, { ">F", -16 }, { "vGb", -15 }, { "Gb", -14 }, { " F#", -13 }, { "^F#", -12 }, { "<G", -11 }, { "vG", -10 }, { " G", -9 }, { "^G", -8 }, { ">G", -7 }, { "vAb", -6 }, { "Ab", -5 }, { " G#", -4 }, { "^G#", -3 }, { "<A", -2 }, { "vA", -1 }, { " A", 0 }, { "^A", 1 }, { ">A", 2 }, { "vBb", 3 }, { "Bb", 4 }, { " A#", 5 }, { "^A#", 6 }, { "<B", 7 }, { "vB", 8 }, { " B", 9 }, { "^B", 10 }, { "<C", 11 }, { "vC", 12 } } },
-  { "58 EDO", 58, 1200.0 / 58.0, { { " C", -44 }, { "C+1", -43 }, { "C+2", -42 }, { "C+3", -41 }, { "C+4", -40 }, { "C+5", -39 }, { "C+6", -38 }, { "C+7", -37 }, { "C+8", -36 }, { "C+8", -35 }, { " D", -34 }, { "D+1", -33 }, { "D+2", -32 }, { "D+3", -31 }, { "D+4", -30 }, { "D+5", -29 }, { "D+6", -28 }, { "D+7", -27 }, { "D+8", -26 }, { "D+8", -25 }, { " E", -24 }, { "E+1", -23 }, { "E+2", -22 }, { "E+3", -21 }, { " F", -20 }, { "F+1", -19 }, { "F+2", -18 }, { "F+3", -17 }, { "F+4", -16 }, { "F+5", -15 }, { "F+6", -14 }, { "F+7", -13 }, { "F+8", -12 }, { "F+9", -11 }, { " G", -10 }, { "G+1", -9 }, { "G+2", -8 }, { "G+3", -7 }, { "G+4", -6 }, { "G+5", -5 }, { "G+6", -4 }, { "G+7", -3 }, { "G+8", -2 }, { "G+9", -1 }, { " A", 0 }, { "A+1", 1 }, { "A+2", 2 }, { "A+3", 3 }, { "A+4", 4 }, { "A+5", 5 }, { "A+6", 6 }, { "A+7", 7 }, { "A+8", 7 }, { "A+9", 7 }, { " B", 10 }, { "B+1", 11 }, { "B+2", 12 } } },
-  { "58 EDO 289 ZPI", 58, 1200.0 / 58.0667185533159, { { " C", -44 }, { "C+1", -43 }, { "C+2", -42 }, { "C+3", -41 }, { "C+4", -40 }, { "C+5", -39 }, { "C+6", -38 }, { "C+7", -37 }, { "C+8", -36 }, { "C+8", -35 }, { " D", -34 }, { "D+1", -33 }, { "D+2", -32 }, { "D+3", -31 }, { "D+4", -30 }, { "D+5", -29 }, { "D+6", -28 }, { "D+7", -27 }, { "D+8", -26 }, { "D+8", -25 }, { " E", -24 }, { "E+1", -23 }, { "E+2", -22 }, { "E+3", -21 }, { " F", -20 }, { "F+1", -19 }, { "F+2", -18 }, { "F+3", -17 }, { "F+4", -16 }, { "F+5", -15 }, { "F+6", -14 }, { "F+7", -13 }, { "F+8", -12 }, { "F+9", -11 }, { " G", -10 }, { "G+1", -9 }, { "G+2", -8 }, { "G+3", -7 }, { "G+4", -6 }, { "G+5", -5 }, { "G+6", -4 }, { "G+7", -3 }, { "G+8", -2 }, { "G+9", -1 }, { " A", 0 }, { "A+1", 1 }, { "A+2", 2 }, { "A+3", 3 }, { "A+4", 4 }, { "A+5", 5 }, { "A+6", 6 }, { "A+7", 7 }, { "A+8", 7 }, { "A+9", 7 }, { " B", 10 }, { "B+1", 11 }, { "B+2", 12 } } },
-  { "72 EDO", 72, 1200.0 / 72.0, { { " C", -54 }, { "^C", -53 }, { ">C", -52 }, { " C+", -51 }, { "<C#", -50 }, { "vC#", -49 }, { " C#", -48 }, { "^C#", -47 }, { ">C#", -46 }, { " Dd", -45 }, { "<D", -44 }, { "vD", -43 }, { " D", -42 }, { "^D", -41 }, { ">D", -40 }, { " D+", -39 }, { "<Eb", -38 }, { "vEb", -37 }, { " Eb", -36 }, { "^Eb", -35 }, { ">Eb", -34 }, { " Ed", -33 }, { "<E", -32 }, { "vE", -31 }, { " E", -30 }, { "^E", -29 }, { ">E", -28 }, { " E+", -27 }, { "<F", -26 }, { "vF", -25 }, { " F", -24 }, { "^F", -23 }, { ">F", -22 }, { " F+", -21 }, { "<F#", -20 }, { "vF#", -19 }, { " F#", -18 }, { "^F#", -17 }, { ">F#", -16 }, { " Gd", -15 }, { "<G", -14 }, { "vG", -13 }, { " G", -12 }, { "^G", -11 }, { ">G", -10 }, { " G+", -9 }, { "<G#", -8 }, { "vG#", -7 }, { " G#", -6 }, { "^G#", -5 }, { ">G#", -4 }, { " Ad", -3 }, { "<A", -2 }, { "vA", -1 }, { " A", 0 }, { "^A", 1 }, { ">A", 2 }, { " A+", 3 }, { "<Bb", 4 }, { "vBb", 5 }, { " Bb", 6 }, { "^Bb", 7 }, { ">Bb", 8 }, { " Bd", 9 }, { "<B", 10 }, { "vB", 11 }, { " B", 12 }, { "^B", 13 }, { ">B", 14 }, { " Cd", 15 }, { "<C", 16 }, { "vC", 17 } } },
-  { "72 EDO 380 ZPI", 72, 1200.0 / 71.9506065993786, { { " C", -54 }, { "^C", -53 }, { ">C", -52 }, { " C+", -51 }, { "<C#", -50 }, { "vC#", -49 }, { " C#", -48 }, { "^C#", -47 }, { ">C#", -46 }, { " Dd", -45 }, { "<D", -44 }, { "vD", -43 }, { " D", -42 }, { "^D", -41 }, { ">D", -40 }, { " D+", -39 }, { "<Eb", -38 }, { "vEb", -37 }, { " Eb", -36 }, { "^Eb", -35 }, { ">Eb", -34 }, { " Ed", -33 }, { "<E", -32 }, { "vE", -31 }, { " E", -30 }, { "^E", -29 }, { ">E", -28 }, { " E+", -27 }, { "<F", -26 }, { "vF", -25 }, { " F", -24 }, { "^F", -23 }, { ">F", -22 }, { " F+", -21 }, { "<F#", -20 }, { "vF#", -19 }, { " F#", -18 }, { "^F#", -17 }, { ">F#", -16 }, { " Gd", -15 }, { "<G", -14 }, { "vG", -13 }, { " G", -12 }, { "^G", -11 }, { ">G", -10 }, { " G+", -9 }, { "<G#", -8 }, { "vG#", -7 }, { " G#", -6 }, { "^G#", -5 }, { ">G#", -4 }, { " Ad", -3 }, { "<A", -2 }, { "vA", -1 }, { " A", 0 }, { "^A", 1 }, { ">A", 2 }, { " A+", 3 }, { "<Bb", 4 }, { "vBb", 5 }, { " Bb", 6 }, { "^Bb", 7 }, { ">Bb", 8 }, { " Bd", 9 }, { "<B", 10 }, { "vB", 11 }, { " B", 12 }, { "^B", 13 }, { ">B", 14 }, { " Cd", 15 }, { "<C", 16 }, { "vC", 17 } } },
-  { "80 EDO", 80, 1200.0 / 80.0, { { " C", -61 }, { "C+1", -60 }, { "C+2", -59 }, { "C+3", -58 }, { "C+4", -57 }, { "C+5", -56 }, { "C+6", -55 }, { "C+7", -54 }, { "C+8", -53 }, { "C+9", -52 }, { "C+10", -51 }, { "C+11", -50 }, { "C+12", -49 }, { "C+13", -48 }, { " D", -47 }, { "D+1", -46 }, { "D+2", -45 }, { "D+3", -44 }, { "D+4", -43 }, { "D+5", -42 }, { "D+6", -41 }, { "D+7", -40 }, { "D+8", -39 }, { "D+9", -38 }, { "D+11", -37 }, { "D+12", -36 }, { "D+13", -35 }, { "D+14", -34 }, { " E", -33 }, { "E+1", -32 }, { "E+2", -31 }, { "E+3", -30 }, { "E+4", -29 }, { " F", -28 }, { "F+1", -27 }, { "F+2", -26 }, { "F+3", -25 }, { "F+4", -24 }, { "F+5", -23 }, { "F+6", -22 }, { "F+7", -21 }, { "F+8", -20 }, { "F+9", -19 }, { "F+11", -18 }, { "F+12", -17 }, { "F+13", -16 }, { "F+14", -15 }, { " G", -14 }, { "G+1", -13 }, { "G+2", -12 }, { "G+3", -11 }, { "G+4", -10 }, { "G+5", -9 }, { "G+6", -8 }, { "G+7", -7 }, { "G+8", -6 }, { "G+9", -5 }, { "G+11", -4 }, { "G+12", -3 }, { "G+13", -2 }, { "G+14", -1 }, { " A", 0 }, { "A+1", 1 }, { "A+2", 2 }, { "A+3", 3 }, { "A+4", 4 }, { "A+5", 5 }, { "A+6", 6 }, { "A+7", 7 }, { "A+8", 8 }, { "A+9", 9 }, { "A+10", 10 }, { "A+11", 11 }, { "A+12", 12 }, { "A+13", 13 }, { " B", 14 }, { "B+1", 15 }, { "B+2", 16 }, { "B+3", 17 }, { "B+4", 18 } } },
-  { "87 EDO", 87, 1200.0 / 87.0, { { " C", -66 }, { "C+1", -65 }, { "C+2", -64 }, { "C+3", -63 }, { "C+4", -62 }, { "C+5", -61 }, { "C+6", -60 }, { "C+7", -59 }, { "C+8", -58 }, { "C+9", -57 }, { "C10", -57 }, { "C+11", -56 }, { "C+12", -55 }, { "C+13", -54 }, { "C+14", -53 }, { "C+15", -52 }, { " D", -51 }, { "D+1", -50 }, { "D+2", -49 }, { "D+3", -48 }, { "D+4", -47 }, { "D+5", -46 }, { "D+6", -45 }, { "D+7", -44 }, { "D+8", -43 }, { "D+9", -42 }, { "D+10", -41 }, { "D+11", -40 }, { "D+12", -39 }, { "D+13", -38 }, { "D+14", -37 }, { " E", -36 }, { "E+1", -35 }, { "E+2", -34 }, { "E+3", -33 }, { " F", -30 }, { "F+1", -29 }, { "F+2", -28 }, { "F+3", -27 }, { "F+4", -26 }, { "F+5", -25 }, { "F+6", -24 }, { "F+7", -23 }, { "F+8", -22 }, { "F+9", -21 }, { "F+10", -20 }, { "F+11", -19 }, { "F+12", -18 }, { "F+13", -17 }, { "F+14", -16 }, { " G", -15 }, { "G+1", -14 }, { "G+2", -13 }, { "G+3", -12 }, { "G+4", -11 }, { "G+5", -10 }, { "G+6", -9 }, { "G+7", -8 }, { "G+8", -7 }, { "G+9", -6 }, { "G+10", -5 }, { "G+11", -4 }, { "G+12", -3 }, { "G+13", -2 }, { "G+14", -1 }, { " A", 0 }, { "A+1", 1 }, { "A+2", 2 }, { "A+3", 3 }, { "A+4", 4 }, { "A+5", 5 }, { "A+6", 6 }, { "A+7", 7 }, { "A+8", 8 }, { "A+9", 9 }, { "A+10", 10 }, { "A+11", 11 }, { "A+12", 12 }, { "A+13", 13 }, { "A+14", 14 }, { " B", 15 }, { "B+1", 16 }, { "B+2", 17 }, { "B+3", 18 } } },
-  { "Bohlen-Pierce", 13, (1200.0 * (log(3.0 / 1.0) / log(2.0))) / 13.0, { { "C", -10 }, { "Db", -9 }, { "D", -8 }, { "E", -7 }, { "F", -6 }, { "Gb", -5 }, { "G", -4 }, { "H", -3 }, { "Jb", -2 }, { "J", -1 }, { "A", 0 }, { "Bb", 1 }, { "B", 2 } } },
-  { "Carlos Alpha", 9, 77.964990, { { "I", 0 }, { "I#", 1 }, { "II-", 2 }, { "II+", 3 }, { "III", 4 }, { "III#", 5 }, { "IV-", 6 }, { "IV+", 7 }, { "Ib", 8 } } },
-  { "Carlos Beta", 11, 63.832933, { { "I", 0 }, { "I#", 1 }, { "IIb", 2 }, { "II", 3 }, { "II#", 4 }, { "III", 5 }, { "III#", 6 }, { "IVb", 7 }, { "IV", 8 }, { "IV#", 9 }, { "Ib", 10 } } },
-  { "Carlos Gamma", 20, 35.0985422804, { { " I", 0 }, { "^I", 1 }, { " IIb", 2 }, { "^IIb", 3 }, { " I#", 4 }, { "^I#", 5 }, { " II", 6 }, { "^II", 7 }, { " III", 8 }, { "^III", 9 }, { " IVb", 10 }, { "^IVb", 11 }, { " III#", 12 }, { "^III#", 13 }, { " IV", 14 }, { "^IV", 15 }, { " Ib", 16 }, { "^Ib", 17 }, { " IV#", 18 }, { "^IV#", 19 } } },
-};
 
 // @layout
 /*
@@ -1366,16 +1301,16 @@ class paletteDef {
 public:
   colorDef swatch[MAX_SCALE_DIVISIONS];  // the different colors used in this palette
   byte colorNum[MAX_SCALE_DIVISIONS];    // map key (c,d...) to swatches
-  colorDef getColor(byte givenStepFromC) {
+  colorDef getColor(byte givenStepFromC) const {
     return swatch[colorNum[givenStepFromC] - 1];
   }
-  float getHue(byte givenStepFromC) {
+  float getHue(byte givenStepFromC) const {
     return getColor(givenStepFromC).hue;
   }
-  byte getSat(byte givenStepFromC) {
+  byte getSat(byte givenStepFromC) const {
     return getColor(givenStepFromC).sat;
   }
-  byte getVal(byte givenStepFromC) {
+  byte getVal(byte givenStepFromC) const {
     return getColor(givenStepFromC).val;
   }
 };
@@ -1390,7 +1325,7 @@ public:
     padded with 0 for entries after
     those intialized.
   */
-paletteDef palette[] = {
+const paletteDef palette[] = {  // const keeps the ~11 KB of swatch data in flash
   // 12 EDO
   { { { HUE_NONE, SAT_BW, 64 }, { 200, 60, VALUE_SHADE }, { HUE_BLUE, SAT_VIVID, VALUE_SHADE }, { 230, 240, VALUE_NORMAL }, { HUE_PURPLE, SAT_VIVID, VALUE_NORMAL }, { 270, SAT_VIVID, VALUE_NORMAL } }, { 6, 1, 2, 1, 2, 2, 1, 4, 1, 2, 1, 2 } },
   // 17 EDO
@@ -1614,6 +1549,7 @@ public:
   float periodCents = 1200.0;
   bool isEqual = true;      // equal-step shortcut for pitch math and UI
   float etStepCents = 100.0;
+  int8_t factoryIndex = 0;  // TUNING_* index when a factory tuning is active, else -1
   float centsAbove[MAX_SCALE_DIVISIONS + 1];
 
   TuningState() {
@@ -1626,6 +1562,7 @@ public:
     degrees = divisions;
     etStepCents = stepCents;
     isEqual = true;
+    factoryIndex = -1;
     for (uint16_t d = 0; d <= divisions; d++) {
       centsAbove[d] = stepCents * d;
     }
@@ -1651,6 +1588,7 @@ public:
     }
     periodCents = table[count - 1];
     isEqual = false;
+    factoryIndex = -1;
     etStepCents = periodCents / count;  // still useful as an average for UI hints
     return true;
   }
@@ -1709,6 +1647,7 @@ void loadFactoryTuning(byte index) {
   if (index >= TUNINGCOUNT) index = TUNING_12EDO;
   tuningState.setEqualStep(factoryTunings[index].name, factoryTunings[index].divisions,
                            factoryTunings[index].stepCents);
+  tuningState.factoryIndex = index;
 }
 
 /*
@@ -1744,37 +1683,50 @@ public:
 };
 LayoutState layoutState;
 
-// Packed 0xRRGGBB colors for the degree table and Gral groups.
+// Default colors for the Gral groups (HSV, see @palettes constants).
 constexpr uint8_t MAX_COLOR_GROUPS = 16;
-constexpr uint32_t DEFAULT_GROUP_RGB[MAX_COLOR_GROUPS] = {
-  0xFFFFFF,  // group 0: nominal ("white keys")
-  0x4040FF, 0xFF4040, 0x40FF40, 0xFF40FF, 0x40FFFF, 0xFFFF40, 0xFF8000,
-  0x8040FF, 0x00FF80, 0xFF0080, 0x80FF00, 0x0080FF, 0xFF8080, 0x8080FF, 0x808080
+const colorDef DEFAULT_GROUP_COLORS[MAX_COLOR_GROUPS] = {
+  { HUE_NONE, SAT_BW, VALUE_NORMAL },  // group 0: nominal ("white keys")
+  { HUE_INDIGO, SAT_VIVID, VALUE_NORMAL },
+  { HUE_RED, SAT_VIVID, VALUE_NORMAL },
+  { HUE_GREEN, SAT_VIVID, VALUE_NORMAL },
+  { HUE_MAGENTA, SAT_VIVID, VALUE_NORMAL },
+  { HUE_CYAN, SAT_VIVID, VALUE_NORMAL },
+  { HUE_YELLOW, SAT_VIVID, VALUE_NORMAL },
+  { HUE_ORANGE, SAT_VIVID, VALUE_NORMAL },
+  { HUE_PURPLE, SAT_VIVID, VALUE_NORMAL },
+  { HUE_LIME, SAT_VIVID, VALUE_NORMAL },
+  { HUE_BLUE, SAT_VIVID, VALUE_NORMAL },
+  { HUE_RED, SAT_DULL, VALUE_NORMAL },
+  { HUE_GREEN, SAT_DULL, VALUE_NORMAL },
+  { HUE_BLUE, SAT_DULL, VALUE_NORMAL },
+  { HUE_YELLOW, SAT_DULL, VALUE_NORMAL },
+  { HUE_NONE, SAT_BW, VALUE_SHADE },
 };
 
 /*
-    The active color table: one RGB value per scale degree. Fillers
-    write the whole table; the LED path only reads rgbOfDegree[].
-    The Gral context here is independent of the layout's.
+    The active color table: one color per scale degree. Fillers write
+    the whole table; the LED path only reads colorOfDegree[]. The
+    Gral context here is independent of the layout's.
   */
 class ColorState {
 public:
-  uint32_t rgbOfDegree[MAX_SCALE_DIVISIONS];
+  colorDef colorOfDegree[MAX_SCALE_DIVISIONS];
   GralParams gral;
   uint8_t groupCount = 0;
   uint8_t groupOfDegree[MAX_SCALE_DIVISIONS];
   uint8_t groupSizes[MAX_COLOR_GROUPS];
-  uint32_t groupRgb[MAX_COLOR_GROUPS];
+  colorDef groupColor[MAX_COLOR_GROUPS];
 
   ColorState() {
-    for (int i = 0; i < MAX_COLOR_GROUPS; i++) groupRgb[i] = DEFAULT_GROUP_RGB[i];
+    for (int i = 0; i < MAX_COLOR_GROUPS; i++) groupColor[i] = DEFAULT_GROUP_COLORS[i];
     for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
-      rgbOfDegree[i] = 0xFFFFFF;
+      colorOfDegree[i] = { HUE_NONE, SAT_BW, VALUE_NORMAL };
       groupOfDegree[i] = 0;
     }
   }
-  void setDegree(uint8_t degree, uint32_t rgb) {
-    if (degree < MAX_SCALE_DIVISIONS) rgbOfDegree[degree] = rgb;
+  void setDegree(uint8_t degree, colorDef c) {
+    if (degree < MAX_SCALE_DIVISIONS) colorOfDegree[degree] = c;
   }
   // Split the generator chain into groups and paint each group's color
   // across its degrees. Returns false (table untouched) when the
@@ -1792,15 +1744,15 @@ public:
     // when the color period differs from the tuning size, wrap around it
     for (uint16_t d = 0; d < tuningDegrees && d < MAX_SCALE_DIVISIONS; d++) {
       groupOfDegree[d] = grp[d % params.period];
-      rgbOfDegree[d] = groupRgb[groupOfDegree[d]];
+      colorOfDegree[d] = groupColor[groupOfDegree[d]];
     }
     return true;
   }
-  void setGroupColor(uint8_t group, uint32_t rgb, uint16_t tuningDegrees) {
+  void setGroupColor(uint8_t group, colorDef c, uint16_t tuningDegrees) {
     if (group >= groupCount) return;
-    groupRgb[group] = rgb;
+    groupColor[group] = c;
     for (uint16_t d = 0; d < tuningDegrees && d < MAX_SCALE_DIVISIONS; d++) {
-      if (groupOfDegree[d] == group) rgbOfDegree[d] = rgb;
+      if (groupOfDegree[d] == group) colorOfDegree[d] = c;
     }
   }
 };
@@ -1893,18 +1845,18 @@ PerformState performState;
     file system.
   */
 
+/*
+    Tracks which factory preset entries are selected in the menus.
+    The actual musical state lives in the @musicalState objects;
+    these indices only drive the menu lists and the (legacy) byte
+    settings until the new persistence lands.
+  */
 class presetDef {
 public:
   std::string presetName;
   int tuningIndex;  // instead of using pointers, i chose to store index value of each option, to be saved to a .pref or .ini or something
   int layoutIndex;
   int scaleIndex;
-  int keyStepsFromA;  // what key the scale is in, where zero equals A.
-  int transpose;
-  // define simple recall functions
-  tuningDef tuning() {
-    return tuningOptions[tuningIndex];
-  }
   layoutDef layout() {
     return layoutOptions[layoutIndex];
   }
@@ -1922,24 +1874,13 @@ public:
       return temp;
     }
   }
-  int keyStepsFromC() {
-    return tuning().spanCtoA() - keyStepsFromA;
-  }
-  int pitchRelToA4(int givenStepsFromC) {
-    return givenStepsFromC + tuning().spanCtoA() + transpose;
-  }
-  int keyDegree(int givenStepsFromC) {
-    return positiveMod(givenStepsFromC + keyStepsFromC(), tuning().cycleLength);
-  }
 };
 
 presetDef current = {
   "Default",     // name
   TUNING_12EDO,  // tuning
   0,             // default to the first layout, wicki hayden
-  0,             // default to using no scale (chromatic)
-  -9,            // default to the key of C, which in 12EDO is -9 steps from A.
-  0              // default to no transposition
+  0              // default to using no scale (chromatic)
 };
 
 // @diagnostics
@@ -2188,7 +2129,8 @@ public:
   uint32_t LEDcodeOff = 0;   // calculate it once and store value, to make LED playback snappier
   uint32_t LEDcodeDim = 0;   // calculate it once and store value, to make LED playback snappier
   bool animate = false;      // true when this hex participates in the current animation frame
-  int16_t stepsFromC = 0;    // number of steps from C4 (semitones in 12EDO; microtones if >12EDO)
+  int16_t stepsFromRoot = 0;  // scale steps from the root hex in the active tuning
+  uint8_t degree = 0;         // scale degree (stepsFromRoot mod tuning size), cached by applyLayout()
   bool isCmd = false;        // true if this slot acts as a command instead of a playable note
   bool inScale = false;      // true when this note belongs to the selected scale
   byte note = UNUSED_NOTE;   // MIDI note or control parameter corresponding to this hex
@@ -2682,7 +2624,7 @@ byte hexDistance(byte firstIndex, byte secondIndex) {
 }
 
 byte bootLedSplashCenterIndex() {
-  byte centerIndex = current.layout().hexMiddleC;
+  byte centerIndex = performState.rootHex;
   if (centerIndex >= LED_COUNT) {
     return LED_COUNT / 2;
   }
@@ -2800,328 +2742,239 @@ float ratioToCents(float ratio) {
     stores it for recall during playback and animation. The color
     codes remain in the object until this routine is called again.
   */
-void setLEDcolorCodes() {
-  // ---- Diatonic MOS layer precomputation (runs once per color refresh) ----
-  // For the Diatonic color mode, we precompute which "layer" each scale degree
-  // belongs to. Layer 0 = diatonic naturals (white), positive layers = sharp side
-  // (orange/warm), negative layers = flat side (blue/cool), equidistant = purple.
-  // The diatonic MOS is the 7-note scale generated by stacking best-fit fifths.
-  int8_t mosLayer[MAX_SCALE_DIVISIONS] = { 0 };
-  bool mosEquidistant[MAX_SCALE_DIVISIONS] = { false };
-  bool mosValid = false;
-  int cycleLength = current.tuning().cycleLength;
-  if (colorMode == DIATONIC_COLOR_MODE) {
-    float stepSize = current.tuning().stepSize;
-    // Best-fit fifth in steps
-    int g = (int)round(ratioToCents(1.5) / stepSize);
-    // Large and small steps of the diatonic MOS: 5L + 2s = N
-    // L = (2*g) mod N  (the whole tone, generated by two fifths reduced by octave)
-    int L = positiveMod(2 * g, cycleLength);
-    // s = (N - 5*L) / 2  (the remaining semitone)
-    int sRemainder = cycleLength - 5 * L;
-    bool evenDivision = (sRemainder >= 0) && (sRemainder % 2 == 0);
-    int s = evenDivision ? sRemainder / 2 : 0;
-    mosValid = evenDivision && (L != s) && (L > 0) && (s > 0);  // L>s = diatonic, L<s = antidiatonic, L==s = degenerate
-    if (mosValid) {
-      // Build the 7 diatonic positions using Ionian (major scale) pattern:
-      // C=0, D=L, E=2L, F=2L+s, G=3L+s, A=4L+s, B=5L+s
-      // Interval pattern: L L s L L L s
-      int intervals[7] = { L, L, s, L, L, L, s };
-      int diatonic[7];
-      diatonic[0] = 0;  // C
-      for (int j = 1; j < 7; j++) {
-        diatonic[j] = diatonic[j - 1] + intervals[j - 1];
-      }
-      // For each chromatic step, find which diatonic interval it falls in
-      // and compute its layer (distance from nearest diatonic note).
-      for (int step = 0; step < cycleLength; step++) {
-        // Find the diatonic note at or just below this step
-        int lowerIdx = 0;
-        for (int j = 6; j >= 0; j--) {
-          if (diatonic[j] <= step) {
-            lowerIdx = j;
-            break;
-          }
-        }
-        int upperIdx = (lowerIdx + 1) % 7;
-        int lowerPos = diatonic[lowerIdx];
-        int upperPos = (upperIdx == 0) ? cycleLength : diatonic[upperIdx];
-        int intervalSize = upperPos - lowerPos;  // L or s
-        int k = step - lowerPos;                 // offset from lower diatonic note
-        int kFromUpper = intervalSize - k;       // offset from upper diatonic note
-        if (k == 0) {
-          mosLayer[step] = 0;              // diatonic natural
-          mosEquidistant[step] = false;
-        } else if (k == kFromUpper) {
-          mosLayer[step] = k;              // equidistant (e.g. tritone in 12EDO)
-          mosEquidistant[step] = true;
-        } else if (k < kFromUpper) {
-          mosLayer[step] = k;              // sharp side (+1, +2, ...)
-          mosEquidistant[step] = false;
-        } else {
-          mosLayer[step] = -kFromUpper;    // flat side (-1, -2, ...)
-          mosEquidistant[step] = false;
-        }
-      }
+/*
+    Color-table fillers. Each writes one color per scale degree into
+    colorState based on the active color mode and tuning; they run
+    once per color refresh. The per-button loop in setLEDcolorCodes()
+    then just looks up each button's cached degree. Because they read
+    the tuning's cents table rather than a fixed step size, every
+    mode generalizes to unequal tunings.
+  */
+void fillColorsRainbow() {
+  int N = tuningState.degrees;
+  for (int d = 0; d < N; d++) {
+    colorState.setDegree(d, { 360.0f * ((float)d / (float)N), SAT_VIVID, VALUE_NORMAL });
+  }
+}
+/*
+    palette[] holds 14 entries; this maps each factory tuning to its
+    palette (-1 = none, fall back to rainbow). The old code indexed
+    palette[] by tuning index directly, silently reading out of
+    bounds for the tunings past 72 EDO.
+  */
+const int8_t paletteIndexOfTuning[TUNINGCOUNT] = {
+  0, 0,        // 12 EDO, 12 TET 34 ZPI
+  1, 2, 3, 4,  // 17, 19, 22, 24 EDO
+  5, 5,        // 31 EDO, 31 TET 127 ZPI
+  6, 7,        // 41, 43 EDO
+  -1,          // 46 EDO
+  8,           // 53 EDO
+  -1, -1,      // 58 EDO, 58 EDO 289 ZPI
+  9, 9,        // 72 EDO, 72 EDO 380 ZPI
+  -1, -1,      // 80, 87 EDO
+  10,          // Bohlen-Pierce
+  11, 12, 13   // Carlos Alpha, Beta, Gamma
+};
+void fillColorsClassic() {  // the factory per-tuning palettes
+  int8_t p = (tuningState.factoryIndex < 0) ? -1 : paletteIndexOfTuning[tuningState.factoryIndex];
+  if (p < 0) {  // no factory palette exists for this tuning
+    fillColorsRainbow();
+    return;
+  }
+  int N = tuningState.degrees;
+  for (int d = 0; d < N; d++) {
+    colorState.setDegree(d, palette[p].getColor(d));
+  }
+}
+// The scale degree closest to a just perfect fifth (3/2) above the root.
+int bestFifthDegree() {
+  int N = tuningState.degrees;
+  float target = ratioToCents(1.5);
+  int best = 0;
+  float bestErr = 1.0e9;
+  for (int d = 1; d <= N; d++) {
+    float err = fabsf(tuningState.centsAbove[d] - target);
+    if (err < bestErr) {
+      bestErr = err;
+      best = d;
     }
   }
-  // ---- End diatonic MOS precomputation ----
-
+  return best % N;  // a fifth equal to the period degenerates to 0
+}
+/*
+    Hue follows the circle of fifths. The modular inverse of the
+    best-fit fifth replaces the old hand-picked per-tuning
+    "reverseFifth" table; when the fifth shares a factor with the
+    tuning size (e.g. 72 EDO = six chains of 12), the inverse is
+    taken over the reduced chain, which reproduces the old
+    multi-chain values exactly.
+  */
+void fillColorsFifths() {
+  int N = tuningState.degrees;
+  int g = bestFifthDegree();
+  int k = (g > 0) ? gral::gcdOf(g, N) : 0;
+  int inv = (k > 0) ? gral::modInverse(g / k, N / k) : -1;
+  if (inv < 0) {  // no usable fifth (e.g. the period IS a fifth): spread by pitch instead
+    fillColorsRainbow();
+    return;
+  }
+  for (int d = 0; d < N; d++) {
+    int pos = (int)(((long)d * inv) % N);
+    colorState.setDegree(d, { 360.0f * ((float)pos / (float)N), SAT_VIVID, VALUE_NORMAL });
+  }
+}
+// Position of a degree within a 12-per-octave piano frame (0..12).
+float pianoDegreeOf(int d) {
+  float within = fmodf(tuningState.centsAbove[d] + (1200.0f * 256.0f), 1200.0f);
+  return 12.0f * within / 1200.0f;
+}
+bool pianoIsBlack(float keyDegree) {
+  int r = (int)round(keyDegree) % 12;
+  return (r == 1 || r == 3 || r == 6 || r == 8 || r == 10);
+}
+void fillColorsPianoAlt() {
+  int N = tuningState.degrees;
+  for (int d = 0; d < N; d++) {
+    float keyDegree = pianoDegreeOf(d);
+    // 180 is the opposite tint of 0; 30 is midway between yellow and red
+    float deviationFromDiatonic = ((float)((int)round(keyDegree)) - keyDegree) * 180.0f;
+    float base = pianoIsBlack(keyDegree) ? 180.0f : 0.0f;
+    colorState.setDegree(d, { fmodf(360.0f + base + 30.0f + deviationFromDiatonic, 360.0f),
+                              SAT_VIVID, VALUE_NORMAL });
+  }
+}
+void fillColorsPiano() {
+  int N = tuningState.degrees;
+  for (int d = 0; d < N; d++) {
+    float keyDegree = pianoDegreeOf(d);
+    float hue = 360.0f * (fmodf(round(keyDegree), 12.0f) / 12.0f);
+    colorState.setDegree(d, { hue, SAT_TINT,
+                              (byte)(pianoIsBlack(keyDegree) ? VALUE_BLACK : VALUE_NORMAL) });
+  }
+}
+void fillColorsIncandescent() {
+  int N = tuningState.degrees;
+  for (int d = 0; d < N; d++) {
+    float keyDegree = pianoDegreeOf(d);
+    float deviationFromDiatonic = fabsf(round(keyDegree) - keyDegree);  // 0 to 0.5
+    if (!pianoIsBlack(keyDegree)) {
+      deviationFromDiatonic = 1.0f - deviationFromDiatonic;  // 1 to 0.5
+    }
+    const float baseTemperature = 800.0f;
+    float temperature =
+      sqrt(deviationFromDiatonic) * (incandescence::maxTemperature - baseTemperature) + baseTemperature;
+    colorState.setDegree(d, incandescence::getColor(temperature));
+  }
+}
+void fillColorsKite() {
+  // Interval-quality coloring adapted from an algorithm developed by
+  // Nicholas Fox and Kite Giedraitis.
+  int N = tuningState.degrees;
+  for (int d = 0; d < N; d++) {
+    float cents = tuningState.centsAbove[d];
+    bool perf = 0;
+    float center = 0.0;
+    if (cents < 50) { perf = 1; center = 0.0; }
+    else if ((cents >= 50) && (cents < 250)) { center = 147.1; }
+    else if ((cents >= 250) && (cents < 450)) { center = 351.0; }
+    else if ((cents >= 450) && (cents < 600)) { perf = 1; center = 498.0; }
+    else if ((cents >= 600) && (cents <= 750)) { perf = 1; center = 702.0; }
+    else if ((cents > 750) && (cents <= 950)) { center = 849.0; }
+    else if ((cents > 950) && (cents <= 1150)) { center = 1053.0; }
+    else if ((cents > 1150) && (cents < 1250)) { perf = 1; center = 1200.0; }
+    else if ((cents >= 1250) && (cents < 1450)) { center = 1347.1; }
+    else if ((cents >= 1450) && (cents < 1650)) { center = 1551.0; }
+    else if ((cents >= 1650) && (cents < 1850)) { perf = 1; center = 1698.0; }
+    else if ((cents >= 1800) && (cents <= 1950)) { perf = 1; center = 1902.0; }
+    float offCenter = cents - center;
+    int16_t altHue = positiveMod((int)(150 + (perf * ((offCenter > 0) ? -72 : 72)) - round(1.44 * offCenter)), 360);
+    float deSaturate = perf * (abs(offCenter) < 20) * (1 - (0.02 * abs(offCenter)));
+    colorState.setDegree(d, { (float)altHue,
+                              (byte)(255 - round(255 * deSaturate)),
+                              (byte)(cents ? VALUE_SHADE : VALUE_NORMAL) });
+  }
+}
+/*
+    Diatonic MOS layers: layer 0 = diatonic naturals (white), positive
+    layers = sharp side (warm hues), negative = flat side (cool hues),
+    equidistant = purple. The diatonic MOS is the 7-note scale built
+    from best-fit fifths.
+  */
+void fillColorsDiatonic() {
+  int N = tuningState.degrees;
+  int g = bestFifthDegree();
+  int L = positiveMod(2 * g, N);  // whole tone: two fifths reduced by a period
+  int sRemainder = N - 5 * L;
+  bool evenDivision = (sRemainder >= 0) && (sRemainder % 2 == 0);
+  int s = evenDivision ? sRemainder / 2 : 0;
+  // L>s = diatonic, L<s = antidiatonic, L==s = degenerate
+  bool mosValid = evenDivision && (L != s) && (L > 0) && (s > 0);
+  if (!mosValid) {
+    fillColorsRainbow();
+    return;
+  }
+  // Ionian (major scale) positions: interval pattern L L s L L L s
+  int intervals[7] = { L, L, s, L, L, L, s };
+  int diatonic[7];
+  diatonic[0] = 0;
+  for (int j = 1; j < 7; j++) {
+    diatonic[j] = diatonic[j - 1] + intervals[j - 1];
+  }
+  for (int step = 0; step < N; step++) {
+    // find the diatonic note at or just below this step
+    int lowerIdx = 0;
+    for (int j = 6; j >= 0; j--) {
+      if (diatonic[j] <= step) {
+        lowerIdx = j;
+        break;
+      }
+    }
+    int upperIdx = (lowerIdx + 1) % 7;
+    int lowerPos = diatonic[lowerIdx];
+    int upperPos = (upperIdx == 0) ? N : diatonic[upperIdx];
+    int intervalSize = upperPos - lowerPos;  // L or s
+    int kOff = step - lowerPos;              // offset from lower diatonic note
+    int kFromUpper = intervalSize - kOff;    // offset from upper diatonic note
+    colorDef c;
+    if (kOff == 0) {
+      c = { HUE_NONE, SAT_BW, VALUE_NORMAL };  // diatonic natural
+    } else if (kOff == kFromUpper) {
+      c = { HUE_PURPLE, SAT_DULL, VALUE_NORMAL };  // equidistant (e.g. tritone)
+    } else if (kOff < kFromUpper) {
+      int layer = kOff;  // sharp side
+      float hue = fmodf(360.0f + HUE_ORANGE - (float)(layer - 1) * 36.0f, 360.0f);
+      byte val = (byte)max((int)VALUE_SHADE, (int)VALUE_NORMAL - (layer - 1) * 16);
+      c = { hue, SAT_VIVID, val };
+    } else {
+      int layer = kFromUpper;  // flat side
+      float hue = fmodf(HUE_BLUE + (float)(layer - 1) * 36.0f, 360.0f);
+      byte val = (byte)max((int)VALUE_SHADE, (int)VALUE_NORMAL - (layer - 1) * 16);
+      c = { hue, SAT_VIVID, val };
+    }
+    colorState.setDegree(step, c);
+  }
+}
+// Fill the degree color table from the active color mode.
+void refreshColorTable() {
+  switch (colorMode) {
+    case TIERED_COLOR_MODE: fillColorsClassic(); break;
+    case RAINBOW_MODE: fillColorsRainbow(); break;
+    case RAINBOW_OF_FIFTHS_MODE: fillColorsFifths(); break;
+    case PIANO_ALT_COLOR_MODE: fillColorsPianoAlt(); break;
+    case PIANO_COLOR_MODE: fillColorsPiano(); break;
+    case PIANO_INCANDESCENT_COLOR_MODE: fillColorsIncandescent(); break;
+    case ALTERNATE_COLOR_MODE: fillColorsKite(); break;
+    case DIATONIC_COLOR_MODE: fillColorsDiatonic(); break;
+    case CUSTOM_COLOR_MODE:
+    default:
+      break;  // the user-edited (or Gral-generated) table is used as-is
+  }
+}
+void setLEDcolorCodes() {
+  refreshColorTable();
   for (byte i = 0; i < LED_COUNT; i++) {
     if (!(h[i].isCmd)) {
-      colorDef setColor;
-      byte paletteIndex = positiveMod(h[i].stepsFromC, cycleLength);
-      if (paletteBeginsAtKeyCenter) {
-        paletteIndex = current.keyDegree(paletteIndex);
-      }
-      switch (colorMode) {
-        case TIERED_COLOR_MODE:  // This mode sets the color based on the palettes defined above.
-          setColor = palette[current.tuningIndex].getColor(paletteIndex);
-          break;
-        case RAINBOW_MODE:  // This mode assigns the root note as red, and the rest as saturated spectrum colors across the rainbow.
-          setColor = { 360 * ((float)paletteIndex / (float)current.tuning().cycleLength), SAT_VIVID, VALUE_NORMAL };
-          break;
-        case RAINBOW_OF_FIFTHS_MODE:  // This mode assigns the root note as red, and the rest as saturated spectrum colors across the rainbow.
-          {
-          float stepSize = current.tuning().stepSize;
-            float octaveCycleLength = 1200.0 / current.tuning().stepSize;  // This is to prevent non-octave colouring weirdness
-            float semipaletteIndex = fmodf(h[i].stepsFromC + (octaveCycleLength * 256.0), octaveCycleLength);
-          float keyDegree = fmodf(semipaletteIndex + (current.tuning().spanCtoA() - current.keyStepsFromA), octaveCycleLength);
-            float fifthSize = ((ratioToCents(3.0 / 2.0)) / stepSize);
-            float reverseFifth = fifthSize;
-            switch (current.tuningIndex) {
-              case TUNING_17EDO:
-                {
-                  reverseFifth = 12;
-                }
-                break;  // reverse hash of (10*x)%17=x where 10 steps is a 17EDO fifth
-              case TUNING_19EDO:
-                {
-                  reverseFifth = 7;
-                }
-                break;  // reverse hash of (11*x)%19=x where 11 steps is a 19EDO fifth
-              case TUNING_22EDO:
-                {
-                  reverseFifth = 17;
-                }
-                break;  // reverse hash of (13*x)%22=x where 13 steps is a 22EDO fifth
-              case TUNING_24EDO:
-                {
-                  reverseFifth = 11;
-                }
-                break;  // hand-picked best-fit value. This tuning is very unruly
-              case TUNING_31EDO:
-                {
-                  reverseFifth = 19;
-                }
-                break;  // reverse hash of (18*x)%31=x where 18 steps is a 31EDO fifth
-              case TUNING_31EDO_ZETA:
-                {
-                  reverseFifth = 19;
-                }
-                break;
-              case TUNING_41EDO:
-                {
-                  reverseFifth = 12;
-                }
-                break;  // reverse hash of (24*x)%41=x where 24 steps is a 41EDO fifth
-              case TUNING_43EDO:
-                {
-                  reverseFifth = 31;
-                }
-                break;  // reverse hash of (25*x)%43=x where 25 steps is a 43EDO fifth
-              case TUNING_46EDO:
-                {
-                  reverseFifth = 29;
-                }
-                break;  // reverse hash of (27*x)%46=x where 27 steps is a 46EDO fifth
-              case TUNING_53EDO:
-                {
-                  reverseFifth = 12;
-                }
-                break;  // reverse hash of (31*x)%53=x where 31 steps is a 53EDO fifth
-              case TUNING_58EDO:
-                {
-                  reverseFifth = 12;
-                }
-                break;  // reverse hash for 29EDO (2 chains of 29 EDO fifths in 58 EDO)
-              case TUNING_58EDO_ZETA:
-                {
-                  reverseFifth = 12;
-                }
-                break;
-              case TUNING_72EDO:
-                {
-                  reverseFifth = 7;
-                }
-                break;  // reverse hash for 12EDO (6 chains of 12 EDO fifths in 72 EDO)
-              case TUNING_72EDO_ZETA:
-                {
-                  reverseFifth = 7;
-                }
-                break;
-              case TUNING_80EDO:
-                {
-                  reverseFifth = 63;
-                }
-                break;  // reverse hash of (47*x)%80=x where 47 steps is an 80EDO fifth
-              case TUNING_87EDO:
-                {
-                  reverseFifth = 41;
-                }
-                break;  // A hand-picked value, seems to work. 46 also works
-              case TUNING_BP:
-                {
-                  reverseFifth = 5;
-                }
-                break;  // A hand-picked value; 23 and 64 also work
-              case TUNING_ALPHA:
-                {
-                  reverseFifth = 5;
-                }
-                break;  // A hand-picked value
-              case TUNING_BETA:
-                {
-                  reverseFifth = 7;
-                }
-                break;  // reverse hash of (11*x)%19=x where 11 steps is a 19EDO equivalent fifth
-              case TUNING_GAMMA:
-                {
-                  reverseFifth = 12;
-                }
-                break;  // reverse hash for 17EDO(2 chains of 17 EDO fifths in 34 EDO equivalent)
-              default:
-                {
-                  reverseFifth = fifthSize;
-                }  // either the tuning has no fifths or scrambling colors using fifths works
-            }
-
-            float paletteIndexOfFifths = fmodf((keyDegree * reverseFifth), octaveCycleLength);
-            setColor = { 360.0f * (paletteIndexOfFifths / (1200.0f / stepSize)), SAT_VIVID, VALUE_NORMAL };
-          }
-          break;
-        case PIANO_ALT_COLOR_MODE:
-          {
-            float octaveCycleLength = 1200.0 / current.tuning().stepSize;  // This is to prevent non-octave colouring weirdness
-            float semipaletteIndex = fmodf(h[i].stepsFromC + (octaveCycleLength * 256.0), octaveCycleLength);
-            float keyDegree = (12.0f / octaveCycleLength) * semipaletteIndex;
-            if ((int)round(keyDegree) % 12 == 1 || (int)round(keyDegree) % 12 == 3 || (int)round(keyDegree) % 12 == 6 || (int)round(keyDegree) % 12 == 8 || (int)round(keyDegree) % 12 == 10) {
-              float deviationFromDiatonic = (float)((int)round(keyDegree) - keyDegree) * 180.0;  // range from 180 to 360
-              // +360 for proper fmodf; 180 is the opposite tint of 0; 30 is midway between yellow and red;
-              setColor = { fmodf(360.0 + 180.0 + 30.0 + deviationFromDiatonic, 360.0f), SAT_VIVID, VALUE_NORMAL };
-            } else  // White key
-            {
-              float deviationFromDiatonic = (((float)((int)round(keyDegree))) - (keyDegree)) * 180.0;  // from -60 to 120
-              setColor = { fmodf(360.0 + 0.0 + 30.0 + deviationFromDiatonic, 360.0f), SAT_VIVID, VALUE_NORMAL };
-            }
-          }
-          break;
-        case PIANO_COLOR_MODE:
-          {
-            float octaveCycleLength = 1200.0 / current.tuning().stepSize;  // This is to prevent non-octave colouring weirdness
-            float semipaletteIndex = fmodf(h[i].stepsFromC + (octaveCycleLength * 256.0), octaveCycleLength);
-            float keyDegree = (12.0f / octaveCycleLength) * semipaletteIndex;
-            if ((int)round(keyDegree) % 12 == 1 || (int)round(keyDegree) % 12 == 3 || (int)round(keyDegree) % 12 == 6 || (int)round(keyDegree) % 12 == 8 || (int)round(keyDegree) % 12 == 10) {
-              float deviationFromDiatonic = ((float)((int)round(keyDegree) - keyDegree) * 3072.0f) / 12.0;
-              uint8_t tint = (uint8_t)(abs(round(deviationFromDiatonic)));
-              tint = strip.gamma8(tint);
-              setColor = { 360 * (fmodf(round(keyDegree), 12.0f) / 12.0f), SAT_TINT, VALUE_BLACK };
-            } else  // White key
-            {
-              float deviationFromDiatonic = ((((float)((int)round(keyDegree))) - (keyDegree)) * 3072.0f) / 12.0;
-              uint8_t tint = 255 - (uint8_t)(abs(round(deviationFromDiatonic)));
-              tint = strip.gamma8(tint);
-              setColor = { 360 * (fmodf(round(keyDegree), 12.0f) / 12.0f), SAT_TINT, VALUE_NORMAL };
-            }
-          }
-          break;
-        case PIANO_INCANDESCENT_COLOR_MODE:
-          {
-            float octaveCycleLength = 1200.0 / current.tuning().stepSize;  // This is to prevent non-octave colouring weirdness
-            float semipaletteIndex = fmodf(h[i].stepsFromC + (octaveCycleLength * 256.0), octaveCycleLength);
-            float keyDegree = (12.0f / octaveCycleLength) * semipaletteIndex;
-            float tint, deviationFromDiatonic;
-            if ((int)round(keyDegree) % 12 == 1 || (int)round(keyDegree) % 12 == 3 || (int)round(keyDegree) % 12 == 6 || (int)round(keyDegree) % 12 == 8 || (int)round(keyDegree) % 12 == 10) {
-              deviationFromDiatonic = (round(keyDegree) - keyDegree);
-              deviationFromDiatonic = (abs(deviationFromDiatonic));  // from 0 to 0.5
-            } else                                                   // White key
-            {
-              deviationFromDiatonic = (round(keyDegree) - keyDegree);
-              deviationFromDiatonic = 1.0 - abs(deviationFromDiatonic);  // from 1 to 0.5
-            }
-            auto baseTemperature = 800;
-            tint = ((sqrt(deviationFromDiatonic))) * (incandescence::maxTemperature - baseTemperature) + baseTemperature;
-
-            setColor = incandescence::getColor(tint);
-          }
-          break;
-        case ALTERNATE_COLOR_MODE:
-          {
-            // This mode assigns each note a color based on the interval it forms with the root note.
-            // This is an adaptation of an algorithm developed by Nicholas Fox and Kite Giedraitis.
-            float cents = current.tuning().stepSize * paletteIndex;
-            bool perf = 0;
-            float center = 0.0;
-            if (cents < 50) { perf = 1; center = 0.0; }
-            else if ((cents >= 50) && (cents < 250)) { center = 147.1; }
-            else if ((cents >= 250) && (cents < 450)) { center = 351.0; }
-            else if ((cents >= 450) && (cents < 600)) { perf = 1; center = 498.0; }
-            else if ((cents >= 600) && (cents <= 750)) { perf = 1; center = 702.0; }
-            else if ((cents > 750) && (cents <= 950)) { center = 849.0; }
-            else if ((cents > 950) && (cents <= 1150)) { center = 1053.0; }
-            else if ((cents > 1150) && (cents < 1250)) { perf = 1; center = 1200.0; }
-            else if ((cents >= 1250) && (cents < 1450)) { center = 1347.1; }
-            else if ((cents >= 1450) && (cents < 1650)) { center = 1551.0; }
-            else if ((cents >= 1650) && (cents < 1850)) { perf = 1; center = 1698.0; }
-            else if ((cents >= 1800) && (cents <= 1950)) { perf = 1; center = 1902.0; }
-            float offCenter = cents - center;
-            int16_t altHue = positiveMod((int)(150 + (perf * ((offCenter > 0) ? -72 : 72)) - round(1.44 * offCenter)), 360);
-            float deSaturate = perf * (abs(offCenter) < 20) * (1 - (0.02 * abs(offCenter)));
-            setColor = {
-              (float)altHue,
-              (byte)(255 - round(255 * deSaturate)),
-              (byte)(cents ? VALUE_SHADE : VALUE_NORMAL)
-            };
-          }
-          break;
-        case DIATONIC_COLOR_MODE:
-          {
-            byte rawIndex = paletteIndex;
-            if (!mosValid) {
-              setColor.hue = 360.0f * ((float)paletteIndex / (float)cycleLength);
-              setColor.sat = SAT_VIVID;
-              setColor.val = VALUE_NORMAL;
-            } else {
-              int8_t layer = mosLayer[rawIndex];
-              bool equi = mosEquidistant[rawIndex];
-              if (layer == 0) {
-                setColor.hue = HUE_NONE;
-                setColor.sat = SAT_BW;
-                setColor.val = VALUE_NORMAL;
-              } else if (equi) {
-                setColor.hue = HUE_PURPLE;
-                setColor.sat = SAT_DULL;
-                setColor.val = VALUE_NORMAL;
-              } else if (layer > 0) {
-                float hue = fmodf(360.0f + HUE_ORANGE - (float)(layer - 1) * 36.0f, 360.0f);
-                byte val = (byte)max((int)VALUE_SHADE, (int)VALUE_NORMAL - (layer - 1) * 16);
-                setColor.hue = hue;
-                setColor.sat = SAT_VIVID;
-                setColor.val = val;
-              } else {
-                int absLayer = -layer;
-                float hue = fmodf(HUE_BLUE + (float)(absLayer - 1) * 36.0f, 360.0f);
-                byte val = (byte)max((int)VALUE_SHADE, (int)VALUE_NORMAL - (absLayer - 1) * 16);
-                setColor.hue = hue;
-                setColor.sat = SAT_VIVID;
-                setColor.val = val;
-              }
-            }
-          }
-          break;
-        default:
-          break;
-      }
+      colorDef setColor = colorState.colorOfDegree[h[i].degree];
       colorDef restColor = setColor;
       restColor.val = applyLEDLevel(restColor.val, ledRestBrightness);
       h[i].LEDcodeRest = getLEDcode(restColor);
@@ -3396,10 +3249,6 @@ float freqToMIDI(float Hz) {  // formula to convert from Hz to MIDI note
 float MIDItoFreq(float midi) {  // formula to convert from MIDI note to Hz
   return CONCERT_A_HZ * exp2((midi - CONCERT_A_MIDI_NOTE) / 12.0f);
 }
-float stepsToMIDI(int16_t stepsFromA) {  // return the MIDI pitch associated
-  return CONCERT_A_MIDI_NOTE + (static_cast<float>(stepsFromA) * static_cast<float>(current.tuning().stepSize) / 100.0f);
-}
-
 // Do the same thing on each defined MIDI interface. This reduces code
 // duplication. Search for withMIDI to see how it's used.
 template <class F>
@@ -3525,7 +3374,7 @@ void resetTuningMIDI() {
       multiples of 100 cents, then MPE is not necessary.
     */
   standardMidiMicrotonalActive = false;
-  bool tuningIsStandardSemitone = (current.tuning().stepSize == 100.0);
+  bool tuningIsStandardSemitone = (tuningState.isEqual && tuningState.etStepCents == 100.0);
   bool forceMPE = (mpeUserMode == MPE_MODE_FORCE);
   bool disableMPE = (mpeUserMode == MPE_MODE_DISABLE);
   bool mpeOptional = !forceMPE && !useDynamicJustIntonation && !useJustIntonationBPM;
@@ -4131,13 +3980,15 @@ int16_t justIntonationRetune(byte x) {
   float pitchAdjustmentCents = 0;
   float basePitchOffset = 0;
   if (useJustIntonationBPM) {
-    float buttonStepsFromA = -current.tuning().spanCtoA() - h[x].stepsFromC;
     // It was planned to use integer math but floating point arithmetics works fast enough so far
     float rounding = ((float)justIntonationBPM / 60.0 * justIntonationBPM_Multiplier);
-    pitchAdjustmentCents = (buttonStepsFromA * current.tuning().stepSize) - ratioToCents(round(440.0 / rounding) / round(h[x].frequency / rounding));
+    // cents from this button down to concert A, taken from the assigned
+    // frequency so it holds for unequal tunings and any root frequency
+    float buttonCentsBelowA = -ratioToCents(h[x].frequency / CONCERT_A_HZ);
+    pitchAdjustmentCents = buttonCentsBelowA - ratioToCents(round(440.0 / rounding) / round(h[x].frequency / rounding));
 
     if (pressedKeyIDs.size() > 1 && useDynamicJustIntonation) {
-      basePitchOffset = ((-current.tuning().spanCtoA() - h[pressedKeyIDs[0]].stepsFromC) * current.tuning().stepSize) - ratioToCents(round(440.0 / rounding) / round(h[pressedKeyIDs[0]].frequency / rounding));
+      basePitchOffset = (-ratioToCents(h[pressedKeyIDs[0]].frequency / CONCERT_A_HZ)) - ratioToCents(round(440.0 / rounding) / round(h[pressedKeyIDs[0]].frequency / rounding));
     } else {
       pitchAdjustment += centsToRelativePitchBend(pitchAdjustmentCents);
     }
@@ -4147,7 +3998,7 @@ int16_t justIntonationRetune(byte x) {
     bool preferSmallRatios = true;  // if false - the closest found ratio will be chosen from the ratio table
 
     // detune within a 1/4 of a step, avoid wild detuning but cover the entire pitch range
-    float errorThreshold = current.tuning().stepSize / 4.0;
+    float errorThreshold = tuningState.etStepCents / 4.0;
     float deviation = INFINITY;
       float EDOCents = ratioToCents(h[pressedKeyIDs[0]].frequency / h[x].frequency);
     std::pair<byte, byte> selectedRatio;
@@ -4212,7 +4063,7 @@ void RAM_FUNC(tryMIDInoteOn)(byte x) {
           sendToLog("Assigned MPE ch " + std::to_string(h[x].MIDIch) + " from pool");
         }
       } else {
-        h[x].MIDIch = static_cast<byte>(mpeLowestChannel + positiveMod(h[x].stepsFromC, availableChannels));
+        h[x].MIDIch = static_cast<byte>(mpeLowestChannel + positiveMod(h[x].stepsFromRoot, availableChannels));
       }
     }
 
@@ -6458,9 +6309,9 @@ void animateMirror() {
     if (!h[i].isCmd && h[i].MIDIch) {                        // that is a held note
       for (byte j = 0; j < LED_COUNT; ++j) {                 // compare to every hex
         if (!h[j].isCmd && !h[j].MIDIch) {                   // that is a note not being played
-          int16_t temp = h[i].stepsFromC - h[j].stepsFromC;  // look at difference between notes
+          int16_t temp = h[i].stepsFromRoot - h[j].stepsFromRoot;  // look at difference between notes
           if (animationType == ANIMATE_OCTAVE) {             // set octave diff to zero if need be
-            temp = positiveMod(temp, current.tuning().cycleLength);
+            temp = positiveMod(temp, tuningState.degrees);
           }
           if (temp == 0) {  // highlight if diff is zero
             h[j].animate = true;
@@ -6819,21 +6670,21 @@ void animateLEDs() {
     and related values to each button
     of the hex grid.
   */
-// run this if the layout, key, or transposition changes, but not if color or scale changes
+// run this if the layout, root, or transposition changes, but not if color or scale changes
 void assignPitches() {
   sendToLog("assignPitch was called:");
   for (auto& bucket : midiNoteToHexIndices) {
     bucket.clear();
   }
+  // The extended MIDI note index gives every scale step its own slot,
+  // anchored so the root hex lands on its nearest MIDI note number.
+  int32_t rootMidiIndex = lround(freqToMIDI(performState.rootFrequencyHz));
   int32_t lowestMidiIndex = std::numeric_limits<int32_t>::max();
   for (byte i = 0; i < LED_COUNT; i++) {
     if (!(h[i].isCmd)) {
-      // steps is the distance from C
-      // the stepsToMIDI function needs distance from A4
-      // it also needs to reflect any transposition, but
-      // NOT the key of the scale.
-      int32_t relativeSteps = current.pitchRelToA4(h[i].stepsFromC);
-      int32_t midiIndex = relativeSteps + 69;
+      // steps reflect transposition, but NOT the key of the scale.
+      int32_t steps = h[i].stepsFromRoot + performState.transposeSteps;
+      int32_t midiIndex = rootMidiIndex + steps;
       h[i].midiNoteIndex = midiIndex;
       if (standardMidiMicrotonalActive && midiIndex < lowestMidiIndex) {
         lowestMidiIndex = midiIndex;
@@ -6851,9 +6702,12 @@ void assignPitches() {
 
   for (byte i = 0; i < LED_COUNT; i++) {
     if (!(h[i].isCmd)) {
-      int32_t relativeSteps = current.pitchRelToA4(h[i].stepsFromC);
-      float N = stepsToMIDI(static_cast<int16_t>(relativeSteps));
-      float targetFrequency = MIDItoFreq(N);
+      // pitch = root frequency raised by the tuning-table cents for
+      // this button's step count (period wraps included)
+      int32_t steps = h[i].stepsFromRoot + performState.transposeSteps;
+      float cents = tuningState.centsOfSteps(steps);
+      float targetFrequency = performState.rootFrequencyHz * exp2(cents / 1200.0f);
+      float N = freqToMIDI(targetFrequency);
       if (standardMidiMicrotonalActive) {
         byte mappedNote = 0;
         byte mappedChannel = 0;
@@ -6881,7 +6735,7 @@ void assignPitches() {
       }
       h[i].externalNoteDepth = 0;
       sendToLog(
-        "hex #" + std::to_string(i) + ", " + "steps=" + std::to_string(h[i].stepsFromC) + ", " + "isCmd? " + std::to_string(h[i].isCmd) + ", " + "note=" + std::to_string(h[i].note) + ", " + "bend=" + std::to_string(h[i].bend) + ", " + "freq=" + std::to_string(h[i].frequency) + ", " + "inScale? " + std::to_string(h[i].inScale) + ".");
+        "hex #" + std::to_string(i) + ", " + "steps=" + std::to_string(h[i].stepsFromRoot) + ", " + "isCmd? " + std::to_string(h[i].isCmd) + ", " + "note=" + std::to_string(h[i].note) + ", " + "bend=" + std::to_string(h[i].bend) + ", " + "freq=" + std::to_string(h[i].frequency) + ", " + "inScale? " + std::to_string(h[i].inScale) + ".");
     }
   }
   sendToLog("assignPitches complete.");
@@ -6892,48 +6746,23 @@ void refreshMidiRouting() {
   assignPitches();
 }
 
-/*
-    Returns true when the hex's pitch class belongs
-    to the currently selected scale. Pulling this
-    logic into one helper keeps applyScale() easy to
-    read for beginners.
-  */
-bool hexIsInCurrentScale(byte hexIndex) {
-  if (current.scale().tuning == ALL_TUNINGS) {
-    return true;
-  }
-
-  byte degree = current.keyDegree(h[hexIndex].stepsFromC);
-  if (degree == 0) {
-    return true;  // The root is always in the scale.
-  }
-
-  byte accumulatedSteps = 0;
-  byte patternIndex = 0;
-  while (degree > accumulatedSteps) {
-    accumulatedSteps += current.scale().pattern[patternIndex];
-    ++patternIndex;
-  }
-  return accumulatedSteps == degree;
-}
-
 void applyScale() {
   sendToLog("applyScale was called:");
   for (byte i = 0; i < LED_COUNT; ++i) {
     if (!h[i].isCmd) {
-      h[i].inScale = hexIsInCurrentScale(i);
+      h[i].inScale = scaleState.contains(h[i].degree);
       sendToLog(
-        "hex #" + std::to_string(i) + ", " + "steps=" + std::to_string(h[i].stepsFromC) + ", " + "isCmd? " + std::to_string(h[i].isCmd) + ", " + "note=" + std::to_string(h[i].note) + ", " + "inScale? " + std::to_string(h[i].inScale) + ".");
+        "hex #" + std::to_string(i) + ", " + "steps=" + std::to_string(h[i].stepsFromRoot) + ", " + "isCmd? " + std::to_string(h[i].isCmd) + ", " + "note=" + std::to_string(h[i].note) + ", " + "inScale? " + std::to_string(h[i].inScale) + ".");
     }
   }
   setLEDcolorCodes();
   sendToLog("applyScale complete.");
 }
-void applyLayout() {  // call this function when the layout changes
+void applyLayout() {  // call this function when the layout, tuning, or root hex changes
   sendToLog("buildLayout was called:");
   ///////////////////////////////////////////////////////////////////////////////////////
-  int8_t acrossSteps = current.layout().acrossSteps;  // x
-  int8_t dnLeftSteps = current.layout().dnLeftSteps;  // y
+  int16_t acrossSteps = layoutState.acrossSteps;  // x
+  int16_t dnLeftSteps = layoutState.dnLeftSteps;  // y
   if (mirrorUpDown) {
     dnLeftSteps = -(acrossSteps + dnLeftSteps);  // y = -(x + y)
   }
@@ -6942,21 +6771,22 @@ void applyLayout() {  // call this function when the layout changes
     acrossSteps = -acrossSteps;               // x = -x
   }
   for (byte rotations = 0; rotations < layoutRotation; rotations++) {
-    byte keyOffsetY = dnLeftSteps;
-    byte keyOffsetX = acrossSteps;
-    dnLeftSteps = keyOffsetX + keyOffsetY;
-    keyOffsetY = dnLeftSteps;
-    dnLeftSteps = -acrossSteps;
-    acrossSteps = keyOffsetY;
+    // rotate the two lattice vectors by 60 degrees
+    int16_t rotatedAcross = acrossSteps + dnLeftSteps;
+    int16_t rotatedDnLeft = -acrossSteps;
+    acrossSteps = rotatedAcross;
+    dnLeftSteps = rotatedDnLeft;
   }
   ////////////////////////////////////////////////////////////////////////////////////////
+  byte rootHex = performState.rootHex;
   for (byte i = 0; i < LED_COUNT; i++) {
     if (!(h[i].isCmd)) {
-      int8_t distCol = h[i].coordCol - h[current.layout().hexMiddleC].coordCol;
-      int8_t distRow = h[i].coordRow - h[current.layout().hexMiddleC].coordRow;
-      h[i].stepsFromC = ((distCol * acrossSteps) + (distRow * (acrossSteps + (2 * dnLeftSteps)))) / 2;
+      int8_t distCol = h[i].coordCol - h[rootHex].coordCol;
+      int8_t distRow = h[i].coordRow - h[rootHex].coordRow;
+      h[i].stepsFromRoot = ((distCol * acrossSteps) + (distRow * (acrossSteps + (2 * dnLeftSteps)))) / 2;
+      h[i].degree = tuningState.degreeOfSteps(h[i].stepsFromRoot);
       sendToLog(
-        "hex #" + std::to_string(i) + ", " + "steps from C4=" + std::to_string(h[i].stepsFromC) + ".");
+        "hex #" + std::to_string(i) + ", " + "steps from root=" + std::to_string(h[i].stepsFromRoot) + ".");
     }
   }
   applyScale();     // when layout changes, have to re-apply scale and re-apply LEDs
@@ -7884,7 +7714,7 @@ byte rebuildDisplayedNotes(int16_t* notes) {
       continue;
     }
 
-    int16_t displayedPitch = h[i].stepsFromC + current.transpose;
+    int16_t displayedPitch = h[i].stepsFromRoot + performState.transposeSteps;
     out = insertDisplayedNoteSorted(notes, out, displayedPitch);
   }
   return out;
@@ -7945,9 +7775,13 @@ bool writeChordName(uint16_t pitchClassMask, byte rootPitchClass, byte bassPitch
 }
 
 bool buildDisplayedChordName(const int16_t* notes, byte count, char* chordText, size_t chordTextSize) {
-  if (current.tuningIndex != TUNING_12EDO || chordTextSize == 0) {
+  // chord naming needs standard 12 EDO note identities
+  if (tuningState.factoryIndex != TUNING_12EDO || chordTextSize == 0) {
     return false;
   }
+  // displayed pitches are root-relative; shift by the root's MIDI note
+  // so the pitch classes stay correct for any root frequency
+  int rootMidi = lround(freqToMIDI(performState.rootFrequencyHz));
 
   chordText[0] = '\0';
   uint16_t pitchClassMask = 0;
@@ -7961,7 +7795,7 @@ bool buildDisplayedChordName(const int16_t* notes, byte count, char* chordText, 
       continue;
     }
 
-    byte pitchClass = positiveMod(notes[i], 12);
+    byte pitchClass = positiveMod(notes[i] + rootMidi, 12);
     if (!hasBass) {
       bassPitchClass = pitchClass;
       hasBass = true;
@@ -8072,13 +7906,13 @@ void drawPlayedNotesOverlay() {
     int16_t displayedPitch = displayedNotes[i];
     char noteText[12];
 
-    if (current.tuningIndex == TUNING_12EDO) {
-      int midiNote = displayedPitch + 60;
+    if (tuningState.factoryIndex == TUNING_12EDO) {
+      int midiNote = displayedPitch + lround(freqToMIDI(performState.rootFrequencyHz));
       const char* label = chromaticNames[positiveMod(midiNote, 12)];
       int octave = (midiNote / 12) - 1;
       snprintf(noteText, sizeof(noteText), "%s%d", label, octave);
-    } else {
-      int cycleLength = current.tuning().cycleLength;
+    } else {  // other tunings display as degree.octave relative to the root
+      int cycleLength = tuningState.degrees;
       int step = positiveMod(displayedPitch, cycleLength);
       int octave = ((displayedPitch - step) / cycleLength) + 4;
       snprintf(noteText, sizeof(noteText), "%d.%d", step, octave);
@@ -8238,7 +8072,13 @@ void rebootToBootloader();
     These GEMItems are read-only display items.
     They do not change any variable or run any procedure.
   */
-GEMItem menuItemVersion("Firmware 1.3.0");
+/*
+    Version scheme for this personal branch: <upstream-base>-vx.<n>.
+    Bump the vx number per release of the vitos-mods branch; rebase
+    the prefix when tracking a new upstream firmware version.
+  */
+constexpr char FIRMWARE_VERSION[] = "Firmware 1.3.0-vx.1";
+GEMItem menuItemVersion(FIRMWARE_VERSION);
 SelectOptionByte optionByteHardware[] = {
   { "V1.1", HARDWARE_UNKNOWN }, { "V1.1", HARDWARE_V1_1 }, { "V1.2", HARDWARE_V1_2 }
 };
@@ -8300,8 +8140,6 @@ void loadSynthPresetMenu(GEMCallbackData callbackData) {
 GEMItem* menuItemTuning[TUNINGCOUNT];
 GEMItem* menuItemLayout[layoutCount];
 GEMItem* menuItemScales[scaleCount];
-GEMSelect* selectKey[TUNINGCOUNT];
-GEMItem* menuItemKeys[TUNINGCOUNT];
 GEMItem* menuItemSaveProfile[PROFILE_COUNT];
 GEMItem* menuItemLoadProfile[PROFILE_COUNT];
 GEMItem* menuItemSaveSynthPreset[SYNTH_PRESET_COUNT];
@@ -8354,14 +8192,6 @@ PersistentCallbackInfo callbackInfoScaleLock = {
   nullptr
 };
 GEMItem menuItemScaleLock("Scale Lock", scaleLock, universalSaveCallback, reinterpret_cast<void*>(&callbackInfoScaleLock));
-
-PersistentCallbackInfo callbackInfoShiftColor = {
-  static_cast<uint8_t>(SettingKey::PaletteCenterOnKey),
-  reinterpret_cast<void*>(&paletteBeginsAtKeyCenter),
-  nullptr,
-  setLEDcolorCodes
-};
-GEMItem menuItemShiftColor("ColorByKey", paletteBeginsAtKeyCenter, universalSaveCallback, reinterpret_cast<void*>(&callbackInfoShiftColor));
 
 PersistentCallbackInfo callbackInfoWheelAlt = {
   static_cast<uint8_t>(SettingKey::WheelAltMode),
@@ -8844,7 +8674,7 @@ GEMSelect selectTransposeSteps(255, optionIntTransposeSteps);
 GEMItem menuItemTransposeSteps("Transpose", transposeSteps, selectTransposeSteps, changeTranspose);
 void previewTranspose(GEMPreviewCallbackData previewData) {
   transposeSteps = previewData.previewValInt;
-  current.transpose = transposeSteps;
+  performState.transposeSteps = transposeSteps;
   assignPitches();
   updateSynthWithNewFreqs();
 }
@@ -9693,14 +9523,27 @@ void syncSettingsToRuntime() {
   current.layoutIndex = settingValue(SettingKey::CurrentLayout);
   current.scaleIndex = settingValue(SettingKey::CurrentScale);
   transposeSteps = decodeBiasedSetting(SettingKey::CurrentTransposeSteps);
-  current.transpose = transposeSteps;
-  current.keyStepsFromA = decodeBiasedSetting(SettingKey::CurrentKeyStepsFromA);
+  performState.transposeSteps = transposeSteps;
+  // expand the persisted factory selections into the parametric state
+  loadFactoryTuning(current.tuningIndex);
+  {
+    const layoutDef& L = layoutOptions[current.layoutIndex];
+    layoutState.setSteps(L.name, L.acrossSteps, L.dnLeftSteps, L.isPortrait);
+    performState.rootHex = L.hexMiddleC;
+  }
+  {
+    const scaleDef& S = scaleOptions[current.scaleIndex];
+    if (S.tuning == ALL_TUNINGS) {
+      scaleState.setAll();
+    } else {
+      scaleState.setFromPattern(S.name, S.pattern, tuningState.degrees);
+    }
+  }
   layoutRotation = settingValue(SettingKey::LayoutRotation) % 6;
   mirrorLeftRight = settingEnabled(SettingKey::MirrorLeftRight);
   mirrorUpDown = settingEnabled(SettingKey::MirrorUpDown);
   scaleLock = settingEnabled(SettingKey::ScaleLock);
   perceptual = true;
-  paletteBeginsAtKeyCenter = settingEnabled(SettingKey::PaletteCenterOnKey);
   wheelMode = settingEnabled(SettingKey::WheelAltMode);
   pbSticky = settingEnabled(SettingKey::PBSticky);
   modSticky = settingEnabled(SettingKey::ModSticky);
@@ -9799,7 +9642,6 @@ void menuSynthOptionsHome() {
 void refreshMenuChoicesForCurrentTuning() {
   showOnlyValidLayoutChoices();
   showOnlyValidScaleChoices();
-  showOnlyValidKeyChoices();
 }
 
 void rebuildRuntimeStateFromCurrentSelection() {
@@ -9848,24 +9690,9 @@ void showOnlyValidScaleChoices() {
   }
   sendToLog("menu: Scale choices were updated.");
 }
-/*
-    This procedure sets each key spinner menu item to be either
-    visible if the key names correspond to the current tuning,
-    or hidden if not.
-
-    It should run once after the key selectors are
-    generated, and then once any time the tuning changes.
-  */
-void showOnlyValidKeyChoices() {
-  for (int T = 0; T < TUNINGCOUNT; T++) {
-    menuItemKeys[T]->hide((T != current.tuningIndex));
-  }
-  sendToLog("menu: Key choices were updated.");
-}
-
 void updateLayoutAndRotate() {
   applyLayout();
-  u8g2.setDisplayRotation(current.layout().isPortrait ? U8G2_R2 : U8G2_R1);  // and landscape / portrait rotation
+  u8g2.setDisplayRotation(layoutState.isPortrait ? U8G2_R2 : U8G2_R1);  // and landscape / portrait rotation
 }
 /*
     This procedure is run when a layout is selected via the menu.
@@ -9878,6 +9705,9 @@ void changeLayout(GEMCallbackData callbackData) {
   byte selection = callbackData.valByte;
   if (selection != current.layoutIndex) {
     current.layoutIndex = selection;
+    const layoutDef& L = layoutOptions[selection];
+    layoutState.setSteps(L.name, L.acrossSteps, L.dnLeftSteps, L.isPortrait);
+    performState.rootHex = L.hexMiddleC;  // factory layouts carry their anchor hex
     settings[static_cast<uint8_t>(SettingKey::CurrentLayout)] = selection;
     markSettingsDirty();
     updateLayoutAndRotate();
@@ -9895,26 +9725,16 @@ void changeScale(GEMCallbackData callbackData) {  // when you change the scale v
   int selection = callbackData.valInt;
   if (selection != current.scaleIndex) {
     current.scaleIndex = selection;
+    const scaleDef& S = scaleOptions[selection];
+    if (S.tuning == ALL_TUNINGS) {
+      scaleState.setAll();
+    } else {
+      scaleState.setFromPattern(S.name, S.pattern, tuningState.degrees);
+    }
     settings[static_cast<uint8_t>(SettingKey::CurrentScale)] = selection;
     applyScale();
   }
   menuHome();
-}
-/*
-    This procedure is run when the key is changed via the menu.
-    A key change results in a shift in the location of the
-    scale notes relative to the grid.
-    In this program, the only thing that occurs is that
-    the scale is reapplied to the grid.
-    The menu does not go home because the intent is to stay
-    on the scale/key screen.
-  */
-void changeKey() {  // when you change the key via the menu
-  // 1) Save to flash (biased by +128):
-  settings[static_cast<uint8_t>(SettingKey::CurrentKeyStepsFromA)] = uint8_t(current.keyStepsFromA + 128);
-  markSettingsDirty();
-  // 2) Apply it:
-  applyScale();
 }
 /*
     This procedure was declared already and is being defined now.
@@ -9930,7 +9750,7 @@ void changeTranspose() {  // when you change the transpose via the menu
   settings[static_cast<uint8_t>(SettingKey::CurrentTransposeSteps)] = uint8_t(transposeSteps + 128);
   markSettingsDirty();
   // 2) Apply it:
-  current.transpose = transposeSteps;
+  performState.transposeSteps = transposeSteps;
   assignPitches();
   updateSynthWithNewFreqs();
 }
@@ -9945,15 +9765,17 @@ void changeTuning(GEMCallbackData callbackData) {
   if (selection != current.tuningIndex) {
     // 1) Update runtime state
     current.tuningIndex = selection;
-    current.layoutIndex = current.layoutsBegin();         // reset layout to first in list
-    current.scaleIndex = 0;                               // reset scale to "no scale"
-    current.keyStepsFromA = current.tuning().spanCtoA();  // reset key to C
+    current.layoutIndex = current.layoutsBegin();  // reset layout to first in list
+    current.scaleIndex = 0;                        // reset scale to "no scale"
+    loadFactoryTuning(selection);
+    const layoutDef& L = layoutOptions[current.layoutIndex];
+    layoutState.setSteps(L.name, L.acrossSteps, L.dnLeftSteps, L.isPortrait);
+    performState.rootHex = L.hexMiddleC;
+    scaleState.setAll();
     // 2) Copy and save all values to settings
     settings[static_cast<uint8_t>(SettingKey::CurrentTuning)]        = current.tuningIndex;
     settings[static_cast<uint8_t>(SettingKey::CurrentLayout)]        = current.layoutIndex;
     settings[static_cast<uint8_t>(SettingKey::CurrentScale)]         = current.scaleIndex;
-    // bias the signed keyStepsFromA by +128
-    settings[static_cast<uint8_t>(SettingKey::CurrentKeyStepsFromA)] = uint8_t(current.keyStepsFromA + 128);
     markSettingsDirty();                                  // auto‑save (after debounce)
     // 3) Apply all values
     refreshMenuChoicesForCurrentTuning();                 // change list of choices in GEM Menu
@@ -9980,7 +9802,7 @@ void changeTuning(GEMCallbackData callbackData) {
   */
 void createTuningMenuItems() {
   for (byte T = 0; T < TUNINGCOUNT; T++) {
-    menuItemTuning[T] = new GEMItem(tuningOptions[T].name.c_str(), changeTuning, T);
+    menuItemTuning[T] = new GEMItem(factoryTunings[T].name, changeTuning, T);
     menuPageTuning.addMenuItem(*menuItemTuning[T]);
   }
 }
@@ -9990,20 +9812,6 @@ void createLayoutMenuItems() {
     menuPageLayout.addMenuItem(*menuItemLayout[L]);
   }
   showOnlyValidLayoutChoices();
-}
-void previewKey(GEMPreviewCallbackData previewData);
-void createKeyMenuItems() {
-  for (byte T = 0; T < TUNINGCOUNT; T++) {
-    selectKey[T] = new GEMSelect(tuningOptions[T].cycleLength, tuningOptions[T].keyChoices);
-    menuItemKeys[T] = new GEMItem("Key", current.keyStepsFromA, *selectKey[T], changeKey);
-    menuItemKeys[T]->setPreviewCallback(previewKey);
-    menuPageScales.addMenuItem(*menuItemKeys[T]);
-  }
-  showOnlyValidKeyChoices();
-}
-void previewKey(GEMPreviewCallbackData previewData) {
-  current.keyStepsFromA = previewData.previewValInt;
-  applyScale();
 }
 void createScaleMenuItems() {
   for (int S = 0; S < scaleCount; S++) {  // create pointers to all scale items, filter them as you go
@@ -10066,7 +9874,6 @@ void setupLayoutMenuPage() {
 
 void setupScalesMenuPage() {
   menuPageMain.addMenuItem(menuGotoScales);
-  createKeyMenuItems();
   menuPageScales.addMenuItem(menuItemScaleLock);
   createScaleMenuItems();
 }
@@ -10156,7 +9963,6 @@ void setupAdvancedMenuPage() {
   menuPageAdvanced.addMenuItem(menuItemVersion);
   menuPageAdvanced.addMenuItem(menuItemHardware);
   menuPageAdvanced.addMenuItem(menuItemRotary);
-  menuPageAdvanced.addMenuItem(menuItemShiftColor);
   menuPageAdvanced.addMenuItem(menuItemDisplayPlayedNotes);
   menuPageAdvanced.addMenuItem(menuItemBootAnimation);
   // menuPageAdvanced.addMenuItem(menuItemWheelAlt); // not sure why we have this, so I'm hiding it for now

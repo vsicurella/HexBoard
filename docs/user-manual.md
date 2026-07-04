@@ -37,7 +37,7 @@ Most buttons are note buttons. What each button plays depends on:
 
 - The selected tuning
 - The selected layout
-- The selected key
+- The root key position and root frequency
 - The transpose value
 - Whether scale lock is enabled
 
@@ -371,10 +371,9 @@ How it behaves:
 
 This page contains maintenance and system settings:
 
-- Firmware version
+- Firmware version (shows the personal-branch designation, e.g. `1.3.0-vx.1`)
 - Hardware revision
 - `Invert Encoder`
-- `ColorByKey`
 - `DisplayNotes`
 - `Boot Anim`
 - `Reset Defaults`
@@ -382,8 +381,6 @@ This page contains maintenance and system settings:
 - `Serial Debug`
 - `ISR Profile`
 - `LED Test`
-
-`ColorByKey` makes compatible color modes follow the selected key.
 
 `Boot Anim` controls the startup LED animation. Turn it off for the fastest,
 quietest visual boot.

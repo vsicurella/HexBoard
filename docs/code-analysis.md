@@ -231,15 +231,17 @@ Normal incoming MIDI drains all currently available queued events for each enabl
 
 The mapping chain is:
 
-1. `applyLayout()` computes `stepsFromC` from layout vectors, mirroring, and rotation.
-2. `applyScale()` marks whether each playable hex is in the active scale.
-3. `assignPitches()` computes MIDI note, extended MIDI index, channel, bend, and synth frequency.
+1. `applyLayout()` computes `stepsFromRoot` (and the cached `degree`) from `layoutState` vectors, mirroring, rotation, and `performState.rootHex`.
+2. `applyScale()` marks whether each playable hex is in the active scale via the `scaleState` bitmask.
+3. `assignPitches()` computes MIDI note, extended MIDI index, channel, bend, and synth frequency from `tuningState.centsOfSteps()` and `performState.rootFrequencyHz`. The extended MIDI index anchors the root hex at its nearest MIDI note number.
+
+Color assignment reads `colorState.colorOfDegree[]`, which `refreshColorTable()` fills once per refresh from the active color mode (fill functions generalize every mode to unequal tunings; `paletteIndexOfTuning[]` maps factory tunings to the 14 palettes and fixes an old out-of-bounds palette read for tunings past 72 EDO).
 
 Common refresh functions:
 
 | Function | Use when |
 | --- | --- |
-| `applyScale()` | key, scale, scale-lock, or in-scale logic changes |
+| `applyScale()` | scale, scale-lock, or in-scale logic changes |
 | `assignPitches()` | transpose or pitch math changes without moving button positions |
 | `updateLayoutAndRotate()` | layout, mirror, or rotation changes |
 | `refreshMidiRouting()` | MPE, MIDI channel, or microtonal routing rules change |
