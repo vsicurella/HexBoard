@@ -8779,7 +8779,7 @@ void drawNameEditor() {
   // hint line in the small GEM font
   u8g2.setFont(u8g2_font_tom_thumb_4x6_tr);
   u8g2.drawStr(5, 121, nameEditingChar ? "turn: character  click: set" : "turn: move  click: edit");
-  u8g2.setFontPosBaseline();  // restore the default for non-menu drawing
+  // note: GEM runs u8g2 in font-position-top mode permanently; leave it that way
   u8g2.sendBuffer();
 }
 
@@ -8853,7 +8853,6 @@ void drawKeyCapture() {
   u8g2.drawStr(5, modalRowY(4) + 1, "turn the knob.");
   u8g2.setFont(u8g2_font_tom_thumb_4x6_tr);
   u8g2.drawStr(5, 121, "click: OK  side button: cancel");
-  u8g2.setFontPosBaseline();  // restore the default for non-menu drawing
   u8g2.sendBuffer();
 }
 
