@@ -2161,6 +2161,11 @@ volatile uint8_t traceLoopsRemaining = 0;
       Serial.flush(); \
     } \
   } while (0)
+// Liveness counters: loop1 (core 1 main loop) and the audio ISR each
+// tick one; core 0's heartbeat prints both. After a freeze, whichever
+// counter stopped advancing identifies the core/context that died.
+volatile uint32_t core1LoopTicks = 0;
+volatile uint32_t audioIsrTicks = 0;
 
 void gralSelfTest() {
   if (!debugMessages) return;
@@ -5740,6 +5745,7 @@ void updateArpeggiatorTiming() {
 void RAM_FUNC(poll)() {
   hw_clear_bits(&timer_hw->intr, 1u << ALARM_NUM);
   timer_hw->alarm[ALARM_NUM] = readClock() + POLL_INTERVAL_IN_MICROSECONDS;
+  audioIsrTicks = audioIsrTicks + 1;  // liveness breadcrumb (TEMPORARY diagnostic)
   // While flash is being written, interrupts are disabled on both cores.
   // When the ISR resumes afterward, output silence to avoid glitch artifacts.
   if (flashWriteInProgress.load(std::memory_order_relaxed)) {
@@ -11848,12 +11854,26 @@ void loop() {        // run on first core
   if (traceLoopsRemaining > 0) {
     traceLoopsRemaining--;
   }
+  // Once-per-second liveness heartbeat while the synth is enabled
+  // (TEMPORARY diagnostic for the mono freeze regression).
+  if (debugMessages && playbackMode != SYNTH_OFF) {
+    static uint32_t lastHeartbeatMs = 0;
+    if (millis() - lastHeartbeatMs >= 1000) {
+      lastHeartbeatMs = millis();
+      Serial.print("hb loop1=");
+      Serial.print(core1LoopTicks);
+      Serial.print(" isr=");
+      Serial.println(audioIsrTicks);
+      Serial.flush();
+    }
+  }
 }
 void setup1() {  // set up on second core
   setupSynth(PIEZO_PIN, PIEZO_SLICE);
   setupSynth(AJACK_PIN, AJACK_SLICE);
 }
 void loop1() {  // run on second core
+  core1LoopTicks = core1LoopTicks + 1;  // liveness breadcrumb (TEMPORARY diagnostic)
   if (delegatedControl) {
     processIncomingMIDIDelegated();
   }
