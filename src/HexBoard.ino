@@ -98,6 +98,7 @@ struct ColorRec;
 struct ScaleRec;
 struct ProfileRecord;
 enum class LibType : uint8_t;
+struct ModalField;
 
 // Software-detected hardware revision.
 constexpr byte HARDWARE_UNKNOWN = 0;
@@ -3375,6 +3376,19 @@ void RAM_FUNC(lightUpLEDs)() {
     resetWheelLEDs();
     renderMetronomeSideButtonFlash();
     applyMetronomeBrightnessFlash();
+  }
+  if (keyCaptureOverlayActive()) {
+    // dim everything and blink the root-key candidate white (~4 Hz)
+    for (byte i = 0; i < LED_COUNT; i++) {
+      if (!(h[i].isCmd)) {
+        strip.setPixelColor(i, h[i].LEDcodeDim);
+      }
+    }
+    int16_t candidate = keyCaptureOverlayHex();
+    if (candidate >= 0 && candidate < LED_COUNT) {
+      bool blinkOn = (runTime >> 18) & 1;
+      strip.setPixelColor(candidate, blinkOn ? strip.Color(255, 255, 255) : 0);
+    }
   }
   applyLedCurrentLimitToFrame();
   strip.show();
@@ -8258,9 +8272,438 @@ void onToggleDisplayPlayedNotes() {
   }
 }
 
+// @modal
+/*
+    Modal full-screen editors (name editor, numeric/interval entry,
+    root-key capture). GEM has no context-takeover we can rely on, so
+    modals are main-loop screens like the played-notes overlay:
+    dealWithRotary() feeds them input instead of the menu while one
+    is active, drawModalScreen() paints from loop(), and closing a
+    modal hands the display back with menu.drawMenu(). The 2-second
+    panic hold keeps working inside every modal (it is checked before
+    modal input), so modals never use long-press gestures.
+  */
+enum class ModalKind : uint8_t { None,
+                                 NameEditor,
+                                 FormEntry,
+                                 KeyCapture };
+ModalKind activeModal = ModalKind::None;
+bool modalDirty = false;
+constexpr byte MODAL_UP = 0;
+constexpr byte MODAL_DOWN = 1;
+constexpr byte MODAL_OK = 2;
+
+// Turn-speed acceleration for numeric fields: fast spinning steps
+// x10 / x100 so a plain rotary can cover wide ranges.
+uint64_t modalLastTurnTime = 0;
+int32_t spinAccel() {
+  uint64_t dt = runTime - modalLastTurnTime;
+  modalLastTurnTime = runTime;
+  if (dt < 80000) return 100;
+  if (dt < 250000) return 10;
+  return 1;
+}
+
+void modalClose();  // defined after the editors
+
+/*
+    Name editor: NAME_MAX character cells plus [OK] and [CANCEL]
+    slots. Passive mode scrolls the cursor across cells; clicking a
+    cell enters wheel mode where turning cycles the character set and
+    clicking commits and advances. The set is ASCII 32..126 reordered
+    as capitals A-Z, lowercase z-a, then the remaining symbols in
+    ascending order.
+  */
+char nameCharset[96];
+byte nameCharsetLen = 0;
+void buildNameCharset() {
+  byte n = 0;
+  for (char c = 'A'; c <= 'Z'; c++) nameCharset[n++] = c;
+  for (char c = 'z'; c >= 'a'; c--) nameCharset[n++] = c;
+  for (char c = 32; c < 'A'; c++) nameCharset[n++] = c;              // space .. @
+  for (char c = '['; c < 'a'; c++) nameCharset[n++] = c;             // [ .. `
+  for (char c = '{'; c <= '~'; c++) nameCharset[n++] = c;            // { .. ~
+  nameCharsetLen = n;                                                // 95 characters
+}
+int8_t nameCharsetIndexOf(char c) {
+  for (byte i = 0; i < nameCharsetLen; i++) {
+    if (nameCharset[i] == c) return i;
+  }
+  return -1;
+}
+
+char nameBuf[NAME_MAX + 1];
+byte nameCursor = 0;         // 0..NAME_MAX-1 cells, NAME_MAX = [OK], NAME_MAX+1 = [CANCEL]
+bool nameEditingChar = false;
+byte nameCharIdx = 0;
+char nameTitle[22];
+void (*nameOnDone)(bool accepted, const char* name) = nullptr;
+
+void openNameEditor(const char* title, const char* initial, void (*onDone)(bool, const char*)) {
+  if (nameCharsetLen == 0) buildNameCharset();
+  snprintf(nameTitle, sizeof(nameTitle), "%s", title);
+  memset(nameBuf, ' ', NAME_MAX);
+  nameBuf[NAME_MAX] = '\0';
+  if (initial != nullptr) {
+    for (byte i = 0; i < NAME_MAX && initial[i] != '\0'; i++) {
+      if (initial[i] >= 32 && initial[i] <= 126) nameBuf[i] = initial[i];
+    }
+  }
+  nameCursor = 0;
+  nameEditingChar = false;
+  nameOnDone = onDone;
+  activeModal = ModalKind::NameEditor;
+  modalDirty = true;
+}
+
+void nameEditorHandleKey(byte key) {
+  const byte slotCount = NAME_MAX + 2;  // cells + [OK] + [CANCEL]
+  if (nameEditingChar) {
+    if (key == MODAL_OK) {  // commit character, advance for fast entry
+      nameEditingChar = false;
+      if (nameCursor < NAME_MAX - 1) nameCursor++;
+    } else {
+      int step = (key == MODAL_UP) ? 1 : -1;
+      nameCharIdx = (byte)((nameCharIdx + nameCharsetLen + step) % nameCharsetLen);
+      nameBuf[nameCursor] = nameCharset[nameCharIdx];
+    }
+  } else {
+    if (key == MODAL_OK) {
+      if (nameCursor < NAME_MAX) {  // enter wheel mode on this cell
+        int8_t idx = nameCharsetIndexOf(nameBuf[nameCursor]);
+        nameCharIdx = (idx >= 0) ? idx : 0;
+        nameBuf[nameCursor] = nameCharset[nameCharIdx];
+        nameEditingChar = true;
+      } else {
+        bool accepted = (nameCursor == NAME_MAX);  // [OK] vs [CANCEL]
+        // trim trailing spaces
+        for (int i = NAME_MAX - 1; i >= 0 && nameBuf[i] == ' '; i--) nameBuf[i] = '\0';
+        void (*cb)(bool, const char*) = nameOnDone;
+        modalClose();
+        if (cb != nullptr) cb(accepted, nameBuf);
+        return;
+      }
+    } else {
+      int step = (key == MODAL_UP) ? 1 : -1;
+      nameCursor = (byte)((nameCursor + slotCount + step) % slotCount);
+    }
+  }
+  modalDirty = true;
+}
+
+void drawNameEditor() {
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_6x13_tf);
+  u8g2.drawStr(2, 12, nameTitle);
+  // character cells: 14 cells x 8 px starting at x=8
+  const int cellW = 8;
+  const int baseX = 8;
+  const int baseY = 60;
+  u8g2.setFont(u8g2_font_7x13B_tf);
+  for (byte i = 0; i < NAME_MAX; i++) {
+    int x = baseX + i * cellW;
+    char cell[2] = { nameBuf[i], '\0' };
+    bool isActive = (i == nameCursor) && nameEditingChar;
+    bool isCursor = (i == nameCursor) && !nameEditingChar;
+    if (isActive) {  // inverted box for wheel mode
+      u8g2.drawBox(x - 1, baseY - 11, cellW, 14);
+      u8g2.setDrawColor(0);
+      u8g2.drawStr(x, baseY, cell);
+      u8g2.setDrawColor(1);
+    } else {
+      u8g2.drawStr(x, baseY, cell);
+      if (isCursor) u8g2.drawHLine(x - 1, baseY + 3, cellW);
+    }
+  }
+  // OK / CANCEL row
+  u8g2.setFont(u8g2_font_6x13_tf);
+  bool okSel = (nameCursor == NAME_MAX);
+  bool cancelSel = (nameCursor == NAME_MAX + 1);
+  if (okSel) {
+    u8g2.drawBox(14, 88, 36, 15);
+    u8g2.setDrawColor(0);
+  }
+  u8g2.drawStr(22, 100, "OK");
+  u8g2.setDrawColor(1);
+  if (cancelSel) {
+    u8g2.drawBox(62, 88, 52, 15);
+    u8g2.setDrawColor(0);
+  }
+  u8g2.drawStr(66, 100, "CANCEL");
+  u8g2.setDrawColor(1);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(2, 118, nameEditingChar ? "turn=char, click=set" : "turn=move, click=edit");
+  u8g2.sendBuffer();
+}
+
+/*
+    Form entry: a small stack of labeled rows (integers, two-decimal
+    fixed-point values, toggles, read-only text) with implicit
+    [OK] / [CANCEL] slots at the end. Used for the tuning period
+    (ratio or cents), divisions, and root frequency screens.
+  */
+constexpr byte FORM_MAX_FIELDS = 6;
+constexpr byte FORM_TYPE_INT = 0;
+constexpr byte FORM_TYPE_FIXED2 = 1;  // value stored in hundredths
+constexpr byte FORM_TYPE_TOGGLE = 2;  // value indexes toggleLabels
+constexpr byte FORM_TYPE_READONLY = 3;
+
+struct ModalField {
+  const char* label;
+  byte type;
+  int32_t value;
+  int32_t minValue;
+  int32_t maxValue;
+  const char* const* toggleLabels;  // for FORM_TYPE_TOGGLE
+  bool hidden;
+};
+ModalField formFields[FORM_MAX_FIELDS];
+byte formFieldCount = 0;
+byte formCursor = 0;  // rows, then [OK], then [CANCEL]
+bool formEditing = false;
+char formTitle[22];
+void (*formOnDone)(bool accepted) = nullptr;
+void (*formOnChange)() = nullptr;  // e.g. recompute a readonly equivalence row
+
+void openFormEntry(const char* title, byte fieldCount, void (*onChange)(), void (*onDone)(bool)) {
+  snprintf(formTitle, sizeof(formTitle), "%s", title);
+  formFieldCount = (fieldCount > FORM_MAX_FIELDS) ? FORM_MAX_FIELDS : fieldCount;
+  formCursor = 0;
+  formEditing = false;
+  formOnChange = onChange;
+  formOnDone = onDone;
+  modalLastTurnTime = 0;
+  activeModal = ModalKind::FormEntry;
+  if (formOnChange != nullptr) formOnChange();
+  modalDirty = true;
+}
+
+byte formVisibleSlots() {  // visible rows + OK + CANCEL
+  byte n = 0;
+  for (byte i = 0; i < formFieldCount; i++) {
+    if (!formFields[i].hidden) n++;
+  }
+  return n + 2;
+}
+int8_t formFieldAtSlot(byte slot) {  // -1 = OK, -2 = CANCEL
+  byte n = 0;
+  for (byte i = 0; i < formFieldCount; i++) {
+    if (formFields[i].hidden) continue;
+    if (n == slot) return i;
+    n++;
+  }
+  return (slot == n) ? -1 : -2;
+}
+
+void formHandleKey(byte key) {
+  int8_t field = formFieldAtSlot(formCursor);
+  if (formEditing && field >= 0) {
+    ModalField& f = formFields[field];
+    if (key == MODAL_OK) {
+      formEditing = false;
+    } else {
+      int32_t step = (f.type == FORM_TYPE_TOGGLE) ? 1 : spinAccel();
+      if (key == MODAL_DOWN) step = -step;
+      if (f.type == FORM_TYPE_TOGGLE) {
+        int32_t range = f.maxValue - f.minValue + 1;
+        f.value = f.minValue + ((f.value - f.minValue + range + step) % range);
+      } else {
+        f.value += step;
+        if (f.value < f.minValue) f.value = f.minValue;
+        if (f.value > f.maxValue) f.value = f.maxValue;
+      }
+      if (formOnChange != nullptr) formOnChange();
+    }
+  } else {
+    if (key == MODAL_OK) {
+      if (field >= 0 && formFields[field].type != FORM_TYPE_READONLY) {
+        formEditing = true;
+        modalLastTurnTime = 0;
+      } else if (field < 0) {
+        bool accepted = (field == -1);
+        void (*cb)(bool) = formOnDone;
+        modalClose();
+        if (cb != nullptr) cb(accepted);
+        return;
+      }
+    } else {
+      byte slots = formVisibleSlots();
+      int step = (key == MODAL_UP) ? 1 : -1;
+      formCursor = (byte)((formCursor + slots + step) % slots);
+    }
+  }
+  modalDirty = true;
+}
+
+void formatFormValue(const ModalField& f, char* out, size_t len) {
+  switch (f.type) {
+    case FORM_TYPE_FIXED2:
+      snprintf(out, len, "%ld.%02ld", (long)(f.value / 100), (long)(labs(f.value) % 100));
+      break;
+    case FORM_TYPE_TOGGLE:
+      snprintf(out, len, "%s", f.toggleLabels[f.value - f.minValue]);
+      break;
+    default:
+      snprintf(out, len, "%ld", (long)f.value);
+      break;
+  }
+}
+
+void drawFormEntry() {
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_6x13_tf);
+  u8g2.drawStr(2, 12, formTitle);
+  byte row = 0;
+  for (byte i = 0; i < formFieldCount; i++) {
+    if (formFields[i].hidden) continue;
+    int y = 28 + row * 14;
+    bool selected = (formFieldAtSlot(formCursor) == (int8_t)i);
+    char valText[16];
+    formatFormValue(formFields[i], valText, sizeof(valText));
+    u8g2.drawStr(8, y, formFields[i].label);
+    int valX = 76;
+    if (selected && formEditing) {
+      int w = u8g2.getStrWidth(valText);
+      u8g2.drawBox(valX - 2, y - 11, w + 4, 14);
+      u8g2.setDrawColor(0);
+      u8g2.drawStr(valX, y, valText);
+      u8g2.setDrawColor(1);
+    } else {
+      u8g2.drawStr(valX, y, valText);
+      if (selected) u8g2.drawStr(0, y, ">");
+    }
+    row++;
+  }
+  int8_t sel = formFieldAtSlot(formCursor);
+  bool okSel = (sel == -1);
+  bool cancelSel = (sel == -2);
+  if (okSel) {
+    u8g2.drawBox(14, 104, 36, 15);
+    u8g2.setDrawColor(0);
+  }
+  u8g2.drawStr(22, 116, "OK");
+  u8g2.setDrawColor(1);
+  if (cancelSel) {
+    u8g2.drawBox(62, 104, 52, 15);
+    u8g2.setDrawColor(0);
+  }
+  u8g2.drawStr(66, 116, "CANCEL");
+  u8g2.setDrawColor(1);
+  u8g2.sendBuffer();
+}
+
+/*
+    Root-key capture: while active, hex presses are swallowed (no
+    MIDI or synth output). Pressing a note hex sets the candidate;
+    pressing a command hex cancels; turning the knob moves the
+    candidate; clicking commits. The candidate blinks white on the
+    board (see lightUpLEDs()).
+  */
+int16_t keyCaptureCandidate = -1;
+void (*keyCaptureOnDone)(bool accepted, byte hexIndex) = nullptr;
+
+void openKeyCapture(void (*onDone)(bool, byte)) {
+  keyCaptureCandidate = performState.rootHex;
+  keyCaptureOnDone = onDone;
+  activeModal = ModalKind::KeyCapture;
+  modalDirty = true;
+}
+
+void keyCaptureFinish(bool accepted) {
+  void (*cb)(bool, byte) = keyCaptureOnDone;
+  byte hexIndex = (keyCaptureCandidate >= 0) ? (byte)keyCaptureCandidate : performState.rootHex;
+  modalClose();
+  lightUpLEDs();  // drop the capture overlay immediately
+  if (cb != nullptr) cb(accepted, hexIndex);
+}
+
+// Called from readHexes() while capture mode is active.
+void keyCaptureButtonEvent(byte hexIndex, bool isPress) {
+  if (!isPress) return;
+  if (h[hexIndex].isCmd) {  // side command button = cancel
+    keyCaptureFinish(false);
+    return;
+  }
+  keyCaptureCandidate = hexIndex;
+  modalDirty = true;
+}
+
+void keyCaptureHandleKey(byte key) {
+  if (key == MODAL_OK) {
+    keyCaptureFinish(true);
+    return;
+  }
+  int step = (key == MODAL_UP) ? 1 : -1;
+  int16_t candidate = keyCaptureCandidate;
+  for (int tries = 0; tries < LED_COUNT; tries++) {  // skip command hexes
+    candidate = (int16_t)((candidate + LED_COUNT + step) % LED_COUNT);
+    if (!h[candidate].isCmd) break;
+  }
+  keyCaptureCandidate = candidate;
+  modalDirty = true;
+}
+
+void drawKeyCapture() {
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_6x13_tf);
+  u8g2.drawStr(2, 12, "Set Root Key");
+  char line[24];
+  snprintf(line, sizeof(line), "Hex # %d", (int)keyCaptureCandidate);
+  u8g2.setFont(u8g2_font_logisoso16_tf);
+  u8g2.drawStr(8, 48, line);
+  u8g2.setFont(u8g2_font_6x13_tf);
+  u8g2.drawStr(2, 76, "Press a key, or");
+  u8g2.drawStr(2, 90, "turn knob. Click=OK");
+  u8g2.drawStr(2, 104, "Side button=cancel");
+  u8g2.sendBuffer();
+}
+
+// ---- dispatcher ----
+void modalHandleKey(byte key) {
+  switch (activeModal) {
+    case ModalKind::NameEditor: nameEditorHandleKey(key); break;
+    case ModalKind::FormEntry: formHandleKey(key); break;
+    case ModalKind::KeyCapture: keyCaptureHandleKey(key); break;
+    default: break;
+  }
+}
+
+void drawModalScreen() {
+  if (activeModal == ModalKind::None || !modalDirty || screenSaverOn) {
+    return;
+  }
+  modalDirty = false;
+  switch (activeModal) {
+    case ModalKind::NameEditor: drawNameEditor(); break;
+    case ModalKind::FormEntry: drawFormEntry(); break;
+    case ModalKind::KeyCapture: drawKeyCapture(); break;
+    default: break;
+  }
+}
+
+void modalClose() {
+  activeModal = ModalKind::None;
+  modalDirty = false;
+  menu.drawMenu();  // hand the display back to GEM
+}
+
+// Accessors for code defined earlier in the file (auto-prototyped).
+bool modalIsActive() {
+  return activeModal != ModalKind::None;
+}
+bool keyCaptureOverlayActive() {
+  return activeModal == ModalKind::KeyCapture;
+}
+int16_t keyCaptureOverlayHex() {
+  return keyCaptureCandidate;
+}
+
 void drawPlayedNotesOverlay() {
   if (!displayPlayedNotes) {
     return;
+  }
+  if (activeModal != ModalKind::None) {
+    return;  // never paint over an open modal
   }
 
   if (screenSaverOn && !noteOverlayTemporaryWake) {
@@ -10492,7 +10935,9 @@ void RAM_FUNC(readHexes)() {
   for (byte i = 0; i < BTN_COUNT; i++) {  // For all buttons in the deck
     switch (h[i].btnState) {
       case BTN_STATE_NEWPRESS:  // just pressed
-        if (delegatedControl) {
+        if (activeModal == ModalKind::KeyCapture) {
+          keyCaptureButtonEvent(i, true);  // swallow the press; no note output
+        } else if (delegatedControl) {
           delegatedButtonEvent(i, true);
         } else if (h[i].isCmd) {
           cmdOn(i);
@@ -10502,7 +10947,9 @@ void RAM_FUNC(readHexes)() {
         }
         break;
       case BTN_STATE_RELEASED:  // just released
-        if (delegatedControl) {
+        if (activeModal == ModalKind::KeyCapture) {
+          keyCaptureButtonEvent(i, false);
+        } else if (delegatedControl) {
           delegatedButtonEvent(i, false);
         } else if (h[i].isCmd) {
           cmdOff(i);
@@ -10570,7 +11017,21 @@ void dealWithRotary() {
     }
   }
 
-  if (menu.readyForKey()) {
+  if (activeModal != ModalKind::None) {
+    // an open modal editor swallows all input the panic hold didn't take
+    if (justReleased && !rotaryPanicSuppressClick) {
+      modalHandleKey(MODAL_OK);
+      screenTime = 0;
+    }
+    if (storeRotaryTurn != 0) {
+      bool turnIsClockwise = (storeRotaryTurn == 8);
+      modalHandleKey(rotaryInvert
+                       ? (turnIsClockwise ? MODAL_DOWN : MODAL_UP)
+                       : (turnIsClockwise ? MODAL_UP : MODAL_DOWN));
+      storeRotaryTurn = 0;
+      screenTime = 0;
+    }
+  } else if (menu.readyForKey()) {
     if (justReleased && !rotaryPanicSuppressClick) {
       menu.registerKeyPress(GEM_KEY_OK);
       screenTime = 0;
@@ -10675,6 +11136,7 @@ void loop() {        // run on first core
     lightUpLEDs();   // refresh LEDs
   }
   dealWithRotary();  // deal with menu
+  drawModalScreen(); // full-screen modal editors (name/number entry, key capture)
   drawPlayedNotesOverlay(); // shows the notes of keys pressed on the screen
   checkAndAutoSave();  // save settings
 }

@@ -49,7 +49,9 @@ The current source uses these section tags and blocks:
 | `@layout` | isomorphic layout definitions |
 | `@scales` | scale definitions |
 | `@palettes` | palette constants and color conversion helpers |
-| `@musicalState` | parametric state objects: `TuningState` (cents-above-root table, ET fillers, `setTable` validation), `LayoutState` (vectors + `setFromGral`), `ColorState` (per-degree RGB, Gral group fillers), `ScaleState` (bitmask, pattern/Gral fillers), `PerformState` (rootHex, rootFrequencyHz, transposeSteps), `factoryTunings[]` descriptors |
+| `@musicalState` | parametric state objects: `TuningState` (cents-above-root table, ET fillers, `setTable` validation), `LayoutState` (vectors + `setFromGral`), `ColorState` (per-degree colors, Gral group fillers), `ScaleState` (bitmask, pattern/Gral fillers), `PerformState` (rootHex, rootFrequencyHz, transposeSteps), `factoryTunings[]` descriptors |
+| `@persistenceModel` | serialized Rec structs, `ProfileRecord`, pack/unpack + capture/apply helpers |
+| `@modal` | full-screen modal editors: name editor (two-state cursor, reordered ASCII charset), form entry (int/fixed2/toggle rows with spin acceleration), root-key capture (hex press or knob, LED blink overlay) |
 | `@presets` | `presetDef`, tuning/layout/scale accessors, current preset |
 | `@diagnostics` | debug logging and ISR profiling |
 | `@timing` | microsecond clock reads and loop timing |

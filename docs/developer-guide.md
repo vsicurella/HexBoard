@@ -97,7 +97,9 @@ The main sections are marked with `// @...` tags in `src/HexBoard.ino`:
 - `@layout`: isomorphic layout definitions
 - `@scales`: scale definitions
 - `@palettes`: color and palette logic
-- `@musicalState`: parametric runtime state for the Layout Creator model — `tuningState` (cents table), `layoutState` (lattice vectors + optional Gral params), `colorState` (per-degree RGB + Gral groups), `scaleState` (degree bitmask), `performState` (root hex, root frequency, transpose), and factory tuning descriptors
+- `@musicalState`: parametric runtime state for the Layout Creator model — `tuningState` (cents table), `layoutState` (lattice vectors + optional Gral params), `colorState` (per-degree colors + Gral groups), `scaleState` (degree bitmask), `performState` (root hex, root frequency, transpose), and factory tuning descriptors
+- `@persistenceModel`: serialized `ProfileRecord`/`TuningRec`/`LayoutRec`/`ColorRec`/`ScaleRec` structs plus capture/apply helpers
+- `@modal`: full-screen modal editors (name editor, form entry, root-key capture) that take over rotary input from GEM while open; `dealWithRotary()` routes input, `drawModalScreen()` paints from `loop()`, `modalClose()` hands the display back. New modal screens follow this pattern — never `menu.context`, and never long-press gestures (2 s hold is reserved for panic)
 - `@presets`: preset object model
 - `@diagnostics` and `@timing`: logging and timing helpers
 - `@gridSystem`: button matrix, command buttons, wheel abstractions
