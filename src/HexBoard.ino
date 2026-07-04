@@ -10650,7 +10650,8 @@ void previewPBSpeed(GEMPreviewCallbackData previewData) {
 // --------------------------------------------------------
 void syncSettingsToRuntime() {
   debugMessages = settingEnabled(SettingKey::Debug);
-  debugMessages = true;  // TEMPORARY: force serial logging on for freeze diagnostics
+  debugMessages = true;         // TEMPORARY: force serial logging on for freeze diagnostics
+  isrProfilingEnabled = true;   // TEMPORARY: measure audio ISR budget (overrun suspicion)
   rotaryInvert = settingEnabled(SettingKey::RotaryInvert);
   autoSave = settingEnabled(SettingKey::AutoSave);
   MPEpitchBendSemis = settingValue(SettingKey::MPEpitchBend);
@@ -11938,7 +11939,23 @@ void loop() {        // run on first core
       Serial.print(" s1=");
       Serial.print(core1FreeStack);
       Serial.print(" heap=");
-      Serial.println(rp2040.getFreeHeap());
+      Serial.print(rp2040.getFreeHeap());
+      // audio ISR budget: with POLL_INTERVAL_IN_MICROSECONDS of 24-ish,
+      // isrMax at or above the interval = overrun (the freeze suspect)
+      {
+        uint32_t count = isrCycleCount;
+        uint32_t avg = count ? (uint32_t)(isrCycleSum / count) : 0;
+        Serial.print(" isrAvg=");
+        Serial.print(avg);
+        Serial.print(" isrMax=");
+        Serial.print(isrCycleMax);
+        Serial.print(" budget=");
+        Serial.println(POLL_INTERVAL_IN_MICROSECONDS);
+        isrCycleMin = UINT32_MAX;
+        isrCycleMax = 0;
+        isrCycleSum = 0;
+        isrCycleCount = 0;
+      }
       Serial.flush();
     }
   }
