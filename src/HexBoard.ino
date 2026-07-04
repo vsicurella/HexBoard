@@ -2146,6 +2146,22 @@ bool debugMessages = true;
     debug is enabled. Expected values are cross-checked against the
     factory layout table and the host-side test suite.
   */
+/*
+    TEMPORARY freeze diagnostic: after a synth voice starts (or the
+    synth engine resets), trace the next couple of main-loop
+    iterations with flushed breadcrumbs so the hanging subsystem can
+    be identified from the last line printed. Remove once the mono
+    freeze regression is resolved.
+  */
+volatile uint8_t traceLoopsRemaining = 0;
+#define LOOP_TRACE(tag) \
+  do { \
+    if (traceLoopsRemaining > 0 && debugMessages) { \
+      Serial.println("L:" tag); \
+      Serial.flush(); \
+    } \
+  } while (0)
+
 void gralSelfTest() {
   if (!debugMessages) return;
   int fails = 0;
@@ -6254,8 +6270,21 @@ void RAM_FUNC(replaceMonoSynthWith)(byte x) {
     h[arpeggiatingNow].synthCh = 1;
     synthChannelOwners[0].store(static_cast<int16_t>(arpeggiatingNow), std::memory_order_relaxed);
     voiceGenerations[0].store(nextVoiceGeneration.fetch_add(1, std::memory_order_relaxed), std::memory_order_relaxed);
+    if (debugMessages) {
+      Serial.println("mono: attack");
+      Serial.flush();
+    }
     beginEnvelopeAttack(0);
+    if (debugMessages) {
+      Serial.println("mono: freq");
+      Serial.flush();
+    }
     setSynthFreq(h[arpeggiatingNow].frequency, 1, true);
+    if (debugMessages) {
+      Serial.println("mono: voice started");
+      Serial.flush();
+    }
+    traceLoopsRemaining = 3;  // trace the next few loop passes
   } else {
     synthChannelOwners[0].store(NO_SYNTH_OWNER, std::memory_order_relaxed);
     beginEnvelopeRelease(0);
@@ -6263,6 +6292,11 @@ void RAM_FUNC(replaceMonoSynthWith)(byte x) {
 }
 
 void RAM_FUNC(resetSynthFreqs)() {
+  if (debugMessages && playbackMode != SYNTH_OFF) {
+    Serial.println("synth: reset");
+    Serial.flush();
+    traceLoopsRemaining = 3;  // covers the freeze-without-note case
+  }
   while (!synthChQueue.empty()) {
     synthChQueue.pop();
   }
@@ -11777,24 +11811,43 @@ void setup() {
   runBootLedSelfCheck();
 }
 void loop() {        // run on first core
+  LOOP_TRACE("top");
   timeTracker();     // Time tracking functions
+  LOOP_TRACE("envRel");
   processEnvelopeReleases();
+  LOOP_TRACE("retryRel");
   retryPendingReleases();
+  LOOP_TRACE("saver");
   screenSaver();     // Reduces wear-and-tear on OLED panel
+  LOOP_TRACE("hexes");
   readHexes();       // Read and store the digital button states of the scanning matrix
+  LOOP_TRACE("arp");
   arpeggiate();      // arpeggiate if synth mode allows it
+  LOOP_TRACE("metro");
   runMetronome();    // metronome beep/flash modes share the synth tempo
+  LOOP_TRACE("wheels");
   updateWheels();    // deal with the pitch/mod wheel
+  LOOP_TRACE("midiIn");
   processIncomingMIDI();  // respond to external MIDI input
   checkSysExTransferTimeout();  // abort stalled library uploads
+  LOOP_TRACE("anim");
   animateLEDs();     // deal with animations
+  LOOP_TRACE("leds");
   if (!shouldDeferMidiInLedRefresh()) {
     lightUpLEDs();   // refresh LEDs
   }
+  LOOP_TRACE("rotary");
   dealWithRotary();  // deal with menu
+  LOOP_TRACE("modal");
   drawModalScreen(); // full-screen modal editors (name/number entry, key capture)
+  LOOP_TRACE("overlay");
   drawPlayedNotesOverlay(); // shows the notes of keys pressed on the screen
+  LOOP_TRACE("autosave");
   checkAndAutoSave();  // save settings
+  LOOP_TRACE("end");
+  if (traceLoopsRemaining > 0) {
+    traceLoopsRemaining--;
+  }
 }
 void setup1() {  // set up on second core
   setupSynth(PIEZO_PIN, PIEZO_SLICE);
