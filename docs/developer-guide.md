@@ -150,13 +150,13 @@ If a bug involves "a key is wrong", you will usually end up tracing through `h[]
 
 This holds the current tuning, layout, scale, key, and transpose selection. It is the central object for pitch interpretation.
 
-### `settingsProfiles`
+### `profileRecords`
 
-This is the persisted settings matrix:
+This is the persisted profile array (`ProfileRecord profileRecords[9]`, see `@persistenceModel`):
 
-- `9` total profile slots
-- slot `0` is the boot / auto-save slot
-- the active profile is swapped by changing which profile row `settings` points at
+- `9` total profile slots; slot `0` is the boot / auto-save slot
+- each record holds a profile name, the serialized musical state (tuning cents table, layout vectors + Gral params, per-degree colors, scale mask, root hex, root frequency), and that slot's legacy one-byte settings (`byteSettings`)
+- the active profile is swapped by pointing `settings` at a record's `byteSettings`; `syncSettingsToRuntime()` then applies the record's musical state via `applyMusicalState()`
 
 ### Dynamic containers still in hot paths
 
@@ -261,16 +261,18 @@ If you choose the wrong refresh path, you will get mismatched LEDs, stale MIDI n
 
 ## Settings And Persistence Details
 
-Settings are stored in `/settings.dat` on LittleFS with:
+Profiles are stored as one file per slot at `/profiles/p0.dat` through `/profiles/p8.dat`, each with:
 
-- a `SettingsHeader`
-- versioning
-- CRC32 validation
-- all profile bytes written as a contiguous block
+- a `ProfileFileHeader` (magic `HXP`, version byte, CRC32 of the record)
+- one `ProfileRecord` (~1 KB: name, musical state, and the slot's byte settings)
+
+Per-slot files mean auto-save rewrites only slot 0's ~1 KB and a corrupt or missing slot resets only itself. `setupFileSystem()` also creates `/lib/t`, `/lib/l`, `/lib/s`, and `/lib/c` for named user tunings, layouts, scales, and color sets.
 
 Important implementation details:
 
-- `CURRENT_SETTINGS_VERSION` is currently `11`
+- `CURRENT_SETTINGS_VERSION` is currently `12`
+- version `12` intentionally does not migrate the legacy combined `/settings.dat` (v11 and older); that file is deleted on boot and factory defaults apply. Future record-layout changes should add migrations near `load_profiles()`
+- when adding a `SettingKey`, also bump `SETTINGS_SLOT_BYTES` in `@persistenceModel` (a `static_assert` will remind you)
 - the LED current-limit default is `1.5 A`; its internal limiter budget is hardware-specific so `V1.1` and `V1.2` boards land near the same actual USB-side draw
 - the LED current-limit calibration did not bump `CURRENT_SETTINGS_VERSION` because no persisted bytes were added, removed, or reordered
 - the Synth Options `Drive` setting is stored as `SynthDrive`; factory default is `Off`
@@ -283,12 +285,11 @@ Important implementation details:
 - FX Env 2 is stored as `EffectEnvelope2Target`, `EffectEnvelope2Amount`, `EffectEnvelope2AttackIndex`, `EffectEnvelope2HoldIndex`, `EffectEnvelope2DecayIndex`, `EffectEnvelope2SustainLevel`, and `EffectEnvelope2ReleaseIndex`; factory defaults are `Pitch`, `+100%`, and an inactive `0 ms`/`0%` envelope
 - synth preset slots are stored separately in `/synth_presets.dat` with magic `SYP`; preset file version is `3`; presets save synth sound parameters only and do not persist a current preset id
 - the Advanced-menu boot animation toggle is stored as `BootAnimationEnabled`; factory default is enabled
-- a missing `/settings.dat` sets `settingsFileMissingOnBoot` for the current boot before factory defaults are saved
-- invalid or mismatched settings files restore factory defaults
-- version `2` through `10` settings files are migrated in place to version `11` by copying each older profile prefix, appending newer bytes with factory defaults, remapping legacy envelope time indices to the expanded `0 ms` through `4 s` time table when needed, and remapping legacy `4/6/8/10 Hz` vibrato speed indices to the `1..12 Hz` table; version `7` profiles also seed FX Env 1's new target to the old opposite-of-wheel behavior
+- a missing or invalid boot slot (`/profiles/p0.dat`) sets `settingsFileMissingOnBoot` for the current boot before its defaults are written
+- an invalid or mismatched slot file restores factory defaults for that slot only
 - auto-save is debounced for `10 seconds`
-- auto-save copies runtime state back into slot `0` before writing
-- flash writes go through `flashSafeSave()` to mute the synth during the write
+- auto-save snapshots runtime state (bytes and musical state) into slot `0` before writing
+- flash writes go through `flashSafeWrite()` / `writeProfileSlot()` to mute the synth during the write
 - on hardware `V1.2`, the `AudioDestination` setting now behaves as a
   jack-default `Buzzer` toggle; legacy stored values are interpreted by
   checking whether the older byte had the piezo bit set

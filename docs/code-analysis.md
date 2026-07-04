@@ -116,11 +116,11 @@ Pitch-related code should go through this object instead of duplicating tuning/l
 Settings are stored in:
 
 ```cpp
-uint8_t settingsProfiles[PROFILE_COUNT][NUM_SETTINGS];
-uint8_t* settings;
+ProfileRecord profileRecords[PROFILE_COUNT];
+uint8_t* settings;  // -> profileRecords[activeProfileIndex].byteSettings
 ```
 
-There are `9` profiles. Slot `0` is the boot and auto-save slot. `NUM_SETTINGS` is derived from `SettingKey::NumSettings`, so adding settings requires updating the enum, defaults, runtime sync, and menu wiring together.
+There are `9` profiles. Slot `0` is the boot and auto-save slot. Each `ProfileRecord` carries the profile name, the serialized musical state, and the slot's legacy one-byte settings. `NUM_SETTINGS` is derived from `SettingKey::NumSettings`, so adding settings requires updating the enum, defaults, `SETTINGS_SLOT_BYTES`, runtime sync, and menu wiring together.
 
 ### Dynamic Containers Still In Runtime Paths
 
@@ -333,7 +333,7 @@ The LED pipeline uses cached per-button colors:
 
 `runBootLedSelfCheck()` is a startup-only diagnostic path, not a menu animation mode. It runs after settings are synced and pitch-bend factors are recomputed, unless `BootAnimationEnabled` is off. Its colors are scaled through the saved/default `Brightness` and `Rest Bright` path. Normal boots skip RGB color-channel flashes and run a smooth rainbow splash based on hex-grid distance from `bootLedSplashCenterIndex()`, which is one physical hex to the right of the active layout center. On the default layout that makes the splash radiate from `D4` instead of `C4`. The command LEDs are excluded from the splash and receive a separate color fade from `setBootCommandButtonFade()`.
 
-If `/settings.dat` is missing, `load_settings()` sets the RAM-only `settingsFileMissingOnBoot` flag before saving factory defaults. That boot gets an additional white diagnostic: `showFirstBootWhiteDiagnostic()` fades all LEDs to moderate white and holds for `2 seconds` before the normal splash. `fadeToNormalLedFrame()` crossfades from the final animation frame into the actual resting LED frame so the first loop render does not pop.
+If the boot profile slot (`/profiles/p0.dat`) is missing or invalid, `readProfileSlot()` sets the RAM-only `settingsFileMissingOnBoot` flag before writing its defaults. That boot gets an additional white diagnostic: `showFirstBootWhiteDiagnostic()` fades all LEDs to moderate white and holds for `2 seconds` before the normal splash. `fadeToNormalLedFrame()` crossfades from the final animation frame into the actual resting LED frame so the first loop render does not pop.
 
 Current color modes include:
 
@@ -402,16 +402,11 @@ Synth changes need extra review when they touch:
 
 ## Settings Persistence
 
-Settings are stored in LittleFS at `/settings.dat`.
+Profiles are stored in LittleFS as one file per slot: `/profiles/p0.dat` through `/profiles/p8.dat`.
 
-The current `SettingsHeader` contains:
+Each file holds a `ProfileFileHeader` (magic `HXP`, version byte, CRC32 of the record) followed by one raw `ProfileRecord` struct image (`@persistenceModel`): profile name, `TuningRec` (name, note count, factory index, cents table), `LayoutRec` (vectors + Gral params), `ColorRec` (per-degree hue-tenths/sat/val, group data, Gral params), `ScaleRec` (name, degree bitmask, Gral params), root hex, root frequency, and the slot's `byteSettings[NUM_SETTINGS]`.
 
-- magic bytes `STG`
-- settings file version
-- default profile index field
-- CRC32 of all profile data bytes
-
-`CURRENT_SETTINGS_VERSION` is currently `11`, and `PROFILE_COUNT` is `9`.
+`CURRENT_SETTINGS_VERSION` is currently `12`, and `PROFILE_COUNT` is `9`. Version `12` deliberately does not migrate the legacy `/settings.dat` (deleted on boot; defaults apply). A bad slot file is regenerated individually. `SETTINGS_SLOT_BYTES` and `PLAYABLE_BUTTON_COUNT` in `@persistenceModel` mirror `NUM_SETTINGS` and `LED_COUNT` (enforced by static_asserts) because the record is defined earlier in the file.
 
 The LED current-limit calibration changed without a settings-version bump because the persisted byte layout did not change. Existing saved profiles keep their selected `LedCurrentLimitMode`, but the runtime budget for each numbered mode now follows the hardware-specific calibrated table above.
 

@@ -89,8 +89,10 @@ constexpr byte SCLPIN = 17;
 enum class EnvelopeCommand : uint8_t;
 enum class SettingKey : uint8_t;
 class colorDef;
-struct SettingsHeader;
 struct SynthPresetSlot;
+struct GralParams;
+struct GralParamsRec;
+struct ProfileRecord;
 
 // Software-detected hardware revision.
 constexpr byte HARDWARE_UNKNOWN = 0;
@@ -123,7 +125,7 @@ inline bool RAM_FUNC(metronomeBrightnessSelected)();
 inline bool RAM_FUNC(metronomeSideButtonsSelected)();
 inline bool RAM_FUNC(metronomeVisualFlashActive)();
 void refreshMidiRouting();
-void save_settings();
+void writeProfileSlot(uint8_t slot);
 void load_synth_presets();
 void save_synth_presets();
 void saveSynthPresetToSlot(uint8_t presetIndex);
@@ -143,7 +145,6 @@ void RAM_FUNC(applyLedCurrentLimitToFrame)();
 void RAM_FUNC(resetVelocityLEDs)();
 void RAM_FUNC(resetWheelLEDs)();
 uint32_t RAM_FUNC(applyNotePixelColor)(byte x);
-bool migrateSettingsFromVersion(File& f, const SettingsHeader& header, uint8_t settingsPerProfile);
 /*
     C++ returns a negative value for
     negative N % D. This function
@@ -843,7 +844,6 @@ void updateEnvelopeParamsFromValues(EnvelopeParams& params,
                                     uint8_t& sustainLevel,
                                     uint8_t& releaseIndex,
                                     std::array<uint16_t, ENVELOPE_RELEASE_INCREMENT_BUCKETS>& releaseTable);
-
 
 // @layout
 /*
@@ -1832,6 +1832,198 @@ struct PerformState {
 };
 PerformState performState;
 
+// @persistenceModel
+/*
+    Fixed-size serialized images of the musical state. One
+    ProfileRecord per profile slot lives in RAM and on disk
+    (/profiles/pN.dat, one file per slot so auto-save rewrites ~1 KB
+    and a corrupt slot only resets itself). These are raw little-
+    endian struct images; the device is the only reader/writer and
+    the file version byte gates any layout change.
+
+    The legacy one-byte settings continue to live in
+    byteSettings[NUM_SETTINGS] inside the record (including the menu
+    preset indices and transpose); the records add names and the
+    parametric tuning/layout/color/scale/root state on top.
+  */
+constexpr uint8_t NAME_MAX = 14;        // usable characters in user-visible names
+constexpr uint8_t NAME_FIELD_LEN = 16;  // serialized, zero-padded
+// Mirrors SettingKey::NumSettings, which is defined later in the file;
+// a static_assert next to that enum keeps the two in sync.
+constexpr uint8_t SETTINGS_SLOT_BYTES = 71;
+// Mirrors LED_COUNT (defined in @gridSystem), for the same reason.
+constexpr uint8_t PLAYABLE_BUTTON_COUNT = 140;
+
+struct GralParamsRec {
+  int16_t period, generator, size, offset;
+  uint8_t flags;  // bit0 = valid, bit1 = lockToTuning
+  uint8_t pad;
+};
+
+struct TuningRec {
+  char name[NAME_FIELD_LEN];
+  uint8_t noteCount;
+  int8_t factoryIndex;  // >= 0: regenerate from factoryTunings[]
+  uint8_t flags;        // bit0 = isEqual
+  uint8_t pad;
+  float etStepCents;
+  float cents[MAX_SCALE_DIVISIONS];  // cents[i] = degree i+1 above root
+};
+
+struct LayoutRec {
+  char name[NAME_FIELD_LEN];
+  int16_t acrossSteps, dnLeftSteps;
+  uint8_t flags;  // bit0 = isPortrait
+  uint8_t pad;
+  GralParamsRec gral;
+};
+
+struct ColorRec {
+  uint8_t flags;  // reserved
+  uint8_t groupCount;
+  uint16_t hueTenths[MAX_SCALE_DIVISIONS];  // hue * 10, 0..3599
+  uint8_t sat[MAX_SCALE_DIVISIONS];
+  uint8_t val[MAX_SCALE_DIVISIONS];
+  uint8_t groupOfDegree[MAX_SCALE_DIVISIONS];
+  uint8_t pad;
+  GralParamsRec gral;
+  uint16_t groupHueTenths[MAX_COLOR_GROUPS];
+  uint8_t groupSat[MAX_COLOR_GROUPS];
+  uint8_t groupVal[MAX_COLOR_GROUPS];
+};
+
+struct ScaleRec {
+  char name[NAME_FIELD_LEN];
+  uint8_t mask[11];  // 87 degree bits
+  uint8_t flags;     // reserved
+  GralParamsRec gral;
+};
+
+struct ProfileRecord {
+  char name[NAME_FIELD_LEN];
+  uint8_t rootHex;
+  uint8_t slotUsed;  // 0 = never saved by the user (default name shown)
+  uint8_t pad[2];
+  float rootFrequencyHz;
+  TuningRec tuning;
+  LayoutRec layout;
+  ColorRec color;
+  ScaleRec scale;
+  uint8_t byteSettings[SETTINGS_SLOT_BYTES];
+};
+
+static void packGralRec(const GralParams& g, GralParamsRec& r) {
+  r.period = g.period;
+  r.generator = g.generator;
+  r.size = g.size;
+  r.offset = g.offset;
+  r.flags = (g.valid ? 1 : 0) | (g.lockToTuning ? 2 : 0);
+  r.pad = 0;
+}
+static void unpackGralRec(const GralParamsRec& r, GralParams& g) {
+  g.period = r.period;
+  g.generator = r.generator;
+  g.size = r.size;
+  g.offset = r.offset;
+  g.valid = r.flags & 1;
+  g.lockToTuning = r.flags & 2;
+}
+static void packName(const std::string& s, char* field) {
+  memset(field, 0, NAME_FIELD_LEN);
+  strncpy(field, s.c_str(), NAME_FIELD_LEN - 1);
+}
+static std::string unpackName(const char* field) {
+  char buf[NAME_FIELD_LEN];
+  memcpy(buf, field, NAME_FIELD_LEN);
+  buf[NAME_FIELD_LEN - 1] = '\0';
+  return std::string(buf);
+}
+
+// Snapshot the live musical state into a record (byteSettings and
+// profile name are managed by the caller).
+void captureMusicalState(ProfileRecord& r) {
+  r.rootHex = performState.rootHex;
+  r.rootFrequencyHz = performState.rootFrequencyHz;
+  // tuning
+  packName(tuningState.name, r.tuning.name);
+  r.tuning.noteCount = static_cast<uint8_t>(tuningState.degrees);
+  r.tuning.factoryIndex = tuningState.factoryIndex;
+  r.tuning.flags = tuningState.isEqual ? 1 : 0;
+  r.tuning.pad = 0;
+  r.tuning.etStepCents = tuningState.etStepCents;
+  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+    r.tuning.cents[i] = (i < tuningState.degrees) ? tuningState.centsAbove[i + 1] : 0.0f;
+  }
+  // layout
+  packName(layoutState.name, r.layout.name);
+  r.layout.acrossSteps = layoutState.acrossSteps;
+  r.layout.dnLeftSteps = layoutState.dnLeftSteps;
+  r.layout.flags = layoutState.isPortrait ? 1 : 0;
+  r.layout.pad = 0;
+  packGralRec(layoutState.gral, r.layout.gral);
+  // color
+  r.color.flags = 0;
+  r.color.groupCount = colorState.groupCount;
+  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+    const colorDef& c = colorState.colorOfDegree[i];
+    r.color.hueTenths[i] = static_cast<uint16_t>(c.hue * 10.0f) % 3600;
+    r.color.sat[i] = c.sat;
+    r.color.val[i] = c.val;
+    r.color.groupOfDegree[i] = colorState.groupOfDegree[i];
+  }
+  r.color.pad = 0;
+  packGralRec(colorState.gral, r.color.gral);
+  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
+    const colorDef& c = colorState.groupColor[g];
+    r.color.groupHueTenths[g] = static_cast<uint16_t>(c.hue * 10.0f) % 3600;
+    r.color.groupSat[g] = c.sat;
+    r.color.groupVal[g] = c.val;
+  }
+  // scale
+  packName(scaleState.name, r.scale.name);
+  memset(r.scale.mask, 0, sizeof(r.scale.mask));
+  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
+    if (scaleState.contains(d)) r.scale.mask[d >> 3] |= (1 << (d & 7));
+  }
+  r.scale.flags = 0;
+  packGralRec(scaleState.gral, r.scale.gral);
+}
+
+// Restore the live musical state from a record. The caller follows
+// up with the usual refresh chain (updateLayoutAndRotate etc.).
+void applyMusicalState(const ProfileRecord& r) {
+  if (r.tuning.factoryIndex >= 0 && r.tuning.factoryIndex < TUNINGCOUNT) {
+    loadFactoryTuning(r.tuning.factoryIndex);
+  } else if (r.tuning.flags & 1) {
+    tuningState.setEqualStep(unpackName(r.tuning.name), r.tuning.noteCount, r.tuning.etStepCents);
+  } else {
+    if (!tuningState.setTable(unpackName(r.tuning.name), r.tuning.noteCount, r.tuning.cents)) {
+      loadFactoryTuning(TUNING_12EDO);  // corrupted table; fail safe
+    }
+  }
+  layoutState.setSteps(unpackName(r.layout.name), r.layout.acrossSteps, r.layout.dnLeftSteps,
+                       r.layout.flags & 1);
+  unpackGralRec(r.layout.gral, layoutState.gral);
+  colorState.groupCount = (r.color.groupCount > MAX_COLOR_GROUPS) ? MAX_COLOR_GROUPS : r.color.groupCount;
+  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+    colorState.colorOfDegree[i] = { r.color.hueTenths[i] / 10.0f, r.color.sat[i], r.color.val[i] };
+    colorState.groupOfDegree[i] = r.color.groupOfDegree[i];
+  }
+  unpackGralRec(r.color.gral, colorState.gral);
+  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
+    colorState.groupColor[g] = { r.color.groupHueTenths[g] / 10.0f, r.color.groupSat[g], r.color.groupVal[g] };
+  }
+  scaleState.name = unpackName(r.scale.name);
+  scaleState.mask[0] = scaleState.mask[1] = scaleState.mask[2] = 0;
+  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
+    if (r.scale.mask[d >> 3] & (1 << (d & 7))) scaleState.set(static_cast<uint8_t>(d), true);
+  }
+  unpackGralRec(r.scale.gral, scaleState.gral);
+  performState.rootHex = (r.rootHex < PLAYABLE_BUTTON_COUNT) ? r.rootHex : 64;
+  performState.rootFrequencyHz =
+    (r.rootFrequencyHz >= 8.0f && r.rootFrequencyHz <= 20000.0f) ? r.rootFrequencyHz : 261.6255653f;
+}
+
 // @presets
 /*
     This section of the code defines
@@ -2074,6 +2266,8 @@ constexpr byte COLUMN_PIN_9 = 15;
     with hardware detection and bookkeeping.
   */
 constexpr byte LED_COUNT = 140;
+static_assert(PLAYABLE_BUTTON_COUNT == LED_COUNT,
+              "update PLAYABLE_BUTTON_COUNT in @persistenceModel if the grid changes");
 constexpr byte COLCOUNT = 10;
 constexpr byte ROWCOUNT = 16;
 constexpr byte BTN_COUNT = COLCOUNT * ROWCOUNT;
@@ -3453,7 +3647,6 @@ void RAM_FUNC(sendMIDIpitchBendToCh1)() {
 //////////////////////////////////////////////////////////////////
 //  Dynamic just intonation code start
 
-
 // HOW BPM SYNC WORKS:
 // The idea is to round off the note frequency to a certain precision.
 // If you round the note frequencies of a C-E-G chord to integer values (261.626Hz / 329.628Hz / 391.995Hz) -
@@ -3490,7 +3683,6 @@ inline int16_t combinedPitchBend(byte index) {
   }
   return static_cast<int16_t>(combined);
 }
-
 
 // This is a list of ratios sorted from the simplest ones to the most complex ones. The code searches for a first match that's good enough within 1/4 of an EDO step, literally bruteforcing through the list. As a result - the simplest ratio is chosen before more comples ones, prioritising consonant ratios first. In case not a single good ratio is found - the best one found so far is chosen instead
 
@@ -6201,7 +6393,6 @@ void panicStopOutput() {
   strip.show();
 }
 
-
 void setupSynth(byte pin, byte slice) {
   gpio_set_function(pin, GPIO_FUNC_PWM);          // set that pin as PWM
   pwm_set_phase_correct(slice, true);             // phase correct sounds better
@@ -6817,14 +7008,13 @@ void RAM_FUNC(cmdOff)(byte x) {  // pitch bend wheel only if buttons held.
 // --------------------------------------------------------
 // Settings File Header Definition
 // --------------------------------------------------------
-struct SettingsHeader {
-  char magic[3];           // e.g., "STG"
-  uint8_t version;         // settings file version
-  uint8_t defaultProfileIndex;
-  uint32_t crc32;          // CRC32 of all profile data bytes
+struct ProfileFileHeader {
+  char magic[3];   // "HXP"
+  uint8_t version; // profile format version
+  uint32_t crc32;  // CRC32 of the ProfileRecord that follows
 };
 
-constexpr uint8_t CURRENT_SETTINGS_VERSION = 11;
+constexpr uint8_t CURRENT_SETTINGS_VERSION = 12;
 constexpr uint8_t PROFILE_COUNT = 9;
 constexpr uint8_t DEFAULT_PROFILE_INDEX = 0;
 
@@ -6924,14 +7114,8 @@ enum class SettingKey : uint8_t {
 
 // Use a constexpr to get the total number of settings.
 constexpr uint8_t NUM_SETTINGS = static_cast<uint8_t>(SettingKey::NumSettings);
-constexpr uint8_t NUM_SETTINGS_V2 = static_cast<uint8_t>(SettingKey::LedCurrentLimitMode);
-constexpr uint8_t NUM_SETTINGS_V3 = static_cast<uint8_t>(SettingKey::SynthDrive);
-constexpr uint8_t NUM_SETTINGS_V4 = static_cast<uint8_t>(SettingKey::SynthModTarget);
-constexpr uint8_t NUM_SETTINGS_V5 = static_cast<uint8_t>(SettingKey::MetronomeMode);
-constexpr uint8_t NUM_SETTINGS_V6 = static_cast<uint8_t>(SettingKey::EffectEnvelopeAttackIndex);
-constexpr uint8_t NUM_SETTINGS_V7 = static_cast<uint8_t>(SettingKey::EffectEnvelopeTarget);
-constexpr uint8_t NUM_SETTINGS_V8 = static_cast<uint8_t>(SettingKey::EnvelopeHoldIndex);
-constexpr size_t SETTINGS_DATA_SIZE = static_cast<size_t>(PROFILE_COUNT) * NUM_SETTINGS;
+static_assert(SETTINGS_SLOT_BYTES == NUM_SETTINGS,
+              "update SETTINGS_SLOT_BYTES in @persistenceModel when adding settings");
 
 constexpr uint8_t SYNTH_PRESET_COUNT = 8;
 constexpr uint8_t SYNTH_PRESET_FILE_VERSION = 3;
@@ -6996,15 +7180,6 @@ inline bool isEnvelopeTimeSettingKey(SettingKey key) {
   }
 }
 
-void remapLegacyEnvelopeTimeSettings(uint8_t* profileSettings, uint8_t settingsPerProfile) {
-  for (uint8_t keyIndex = 0; keyIndex < settingsPerProfile; ++keyIndex) {
-    SettingKey key = static_cast<SettingKey>(keyIndex);
-    if (isEnvelopeTimeSettingKey(key)) {
-      profileSettings[keyIndex] = remapLegacyEnvelopeTimeIndex(profileSettings[keyIndex]);
-    }
-  }
-}
-
 inline uint8_t remapLegacySynthVibratoSpeedIndex(uint8_t legacyIndex) {
   if (legacyIndex >= legacySynthVibratoSpeedIndexToCurrent.size()) {
     return SYNTH_VIBRATO_SPEED_DEFAULT;
@@ -7012,19 +7187,12 @@ inline uint8_t remapLegacySynthVibratoSpeedIndex(uint8_t legacyIndex) {
   return legacySynthVibratoSpeedIndexToCurrent[legacyIndex];
 }
 
-void remapLegacySynthVibratoSpeedSetting(uint8_t* profileSettings, uint8_t settingsPerProfile) {
-  uint8_t keyIndex = static_cast<uint8_t>(SettingKey::SynthVibratoSpeed);
-  if (keyIndex < settingsPerProfile) {
-    profileSettings[keyIndex] = remapLegacySynthVibratoSpeedIndex(profileSettings[keyIndex]);
-  }
-}
-
 // ==================================================
 // Global Settings Array and Factory Defaults
 // ==================================================
 
-uint8_t settingsProfiles[PROFILE_COUNT][NUM_SETTINGS] = { { 0 } };
-uint8_t* settings = settingsProfiles[DEFAULT_PROFILE_INDEX];
+ProfileRecord profileRecords[PROFILE_COUNT];
+uint8_t* settings = profileRecords[DEFAULT_PROFILE_INDEX].byteSettings;
 uint8_t activeProfileIndex = DEFAULT_PROFILE_INDEX;
 uint8_t defaultProfileIndex = DEFAULT_PROFILE_INDEX;
 extern bool settingsDirty;
@@ -7184,183 +7352,154 @@ void setupFileSystem() {
   } else {
     sendToLog("LittleFS mounted successfully.");
   }
+  if (fileSystemExists) {
+    // one directory per storage family; mkdir is a no-op when present
+    LittleFS.mkdir("/profiles");
+    LittleFS.mkdir("/lib");
+    LittleFS.mkdir("/lib/t");  // user tunings
+    LittleFS.mkdir("/lib/l");  // user layouts
+    LittleFS.mkdir("/lib/s");  // user scales
+    LittleFS.mkdir("/lib/c");  // user color sets
+  }
 }
 
 // --------------------------------------------------------
 // Persistent Settings Functions: Save, Load, Restore
 // --------------------------------------------------------
+void defaultProfileRecord(ProfileRecord& r, uint8_t slot) {
+  memset(&r, 0, sizeof(ProfileRecord));
+  if (slot == 0) {
+    snprintf(r.name, NAME_FIELD_LEN, "Boot/Auto");
+  } else {
+    snprintf(r.name, NAME_FIELD_LEN, "Profile %u", slot);
+  }
+  r.rootHex = 64;                    // Wicki-Hayden anchor hex
+  r.rootFrequencyHz = 261.6255653f;  // middle C
+  packName("12 EDO (Normal)", r.tuning.name);
+  r.tuning.noteCount = 12;
+  r.tuning.factoryIndex = TUNING_12EDO;
+  r.tuning.flags = 1;  // equal-step
+  r.tuning.etStepCents = 100.0f;
+  for (int i = 0; i < 12; i++) {
+    r.tuning.cents[i] = 100.0f * (i + 1);
+  }
+  packName("Wicki-Hayden", r.layout.name);
+  r.layout.acrossSteps = 2;
+  r.layout.dnLeftSteps = -7;
+  r.layout.flags = 1;  // portrait
+  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
+    r.color.hueTenths[d] = 0;
+    r.color.sat[d] = SAT_BW;
+    r.color.val[d] = VALUE_NORMAL;
+  }
+  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
+    r.color.groupHueTenths[g] = static_cast<uint16_t>(DEFAULT_GROUP_COLORS[g].hue * 10.0f) % 3600;
+    r.color.groupSat[g] = DEFAULT_GROUP_COLORS[g].sat;
+    r.color.groupVal[g] = DEFAULT_GROUP_COLORS[g].val;
+  }
+  packName("None", r.scale.name);
+  memset(r.scale.mask, 0xFF, sizeof(r.scale.mask));  // every degree in scale
+  memcpy(r.byteSettings, factoryDefaults, NUM_SETTINGS);
+  if (Hardware_Version == HARDWARE_V1_2) {
+    r.byteSettings[static_cast<uint8_t>(SettingKey::RotaryInvert)] = 1;
+  }
+}
+
 void applyFactoryDefaultsToSettings() {
   defaultProfileIndex = DEFAULT_PROFILE_INDEX;  // profile 1 is the canonical boot target
   for (uint8_t profile = 0; profile < PROFILE_COUNT; ++profile) {
-    memcpy(settingsProfiles[profile], factoryDefaults, NUM_SETTINGS);
-    if (Hardware_Version == HARDWARE_V1_2) {
-      settingsProfiles[profile][static_cast<uint8_t>(SettingKey::RotaryInvert)] = 1;
-    }
+    defaultProfileRecord(profileRecords[profile], profile);
   }
   activeProfileIndex = defaultProfileIndex;
-  settings = settingsProfiles[activeProfileIndex];
+  settings = profileRecords[activeProfileIndex].byteSettings;
   settingsDirty = false;
 }
 
-bool migrateSettingsFromVersion(File& f, const SettingsHeader& header, uint8_t settingsPerProfile) {
-  size_t previousDataSize = static_cast<size_t>(PROFILE_COUNT) * settingsPerProfile;
-  std::array<uint8_t, SETTINGS_DATA_SIZE> previousProfiles = { 0 };
-  if (previousDataSize > previousProfiles.size()) {
-    sendToLog("Warning: Settings migration source is too large. Restoring defaults.");
-    f.close();
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-
-  size_t bytesRead = f.read(previousProfiles.data(), previousDataSize);
-  f.close();
-  if (bytesRead != previousDataSize) {
-    sendToLog("Warning: Previous settings data incomplete. Restoring defaults.");
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-
-  uint32_t computed = crc32(previousProfiles.data(), previousDataSize);
-  if (computed != header.crc32) {
-    sendToLog("Previous settings CRC32 mismatch (stored=" + std::to_string(header.crc32) + ", computed=" + std::to_string(computed) + "). Restoring defaults.");
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-
-  applyFactoryDefaultsToSettings();
-  for (uint8_t profile = 0; profile < PROFILE_COUNT; ++profile) {
-    memcpy(settingsProfiles[profile],
-           previousProfiles.data() + (static_cast<size_t>(profile) * settingsPerProfile),
-           settingsPerProfile);
-    if (header.version < 10) {
-      remapLegacyEnvelopeTimeSettings(settingsProfiles[profile], settingsPerProfile);
-    }
-    if (header.version < 11) {
-      remapLegacySynthVibratoSpeedSetting(settingsProfiles[profile], settingsPerProfile);
-    }
-    if (header.version < 8) {
-      uint8_t wheelTarget = settingsProfiles[profile][static_cast<uint8_t>(SettingKey::SynthModTarget)];
-      if (wheelTarget > SYNTH_MOD_TARGET_VIBRATO) {
-        wheelTarget = SYNTH_MOD_TARGET_TONE;
-      }
-      settingsProfiles[profile][static_cast<uint8_t>(SettingKey::EffectEnvelopeTarget)] =
-        (wheelTarget == SYNTH_MOD_TARGET_VIBRATO) ? SYNTH_MOD_TARGET_TONE : SYNTH_MOD_TARGET_VIBRATO;
-    }
-  }
-  activeProfileIndex = defaultProfileIndex;
-  settings = settingsProfiles[activeProfileIndex];
-  settingsDirty = false;
-  sendToLog("Settings migrated from version " + std::to_string(header.version) + " to version " + std::to_string(CURRENT_SETTINGS_VERSION) + ".");
-  save_settings();
-  return true;
+// --------------------------------------------------------
+// Per-slot profile files: /profiles/pN.dat
+// --------------------------------------------------------
+// Settings format v12 intentionally does NOT migrate from the legacy
+// combined /settings.dat (v11 and earlier); that file is deleted on
+// boot and factory defaults apply. Add future migrations here
+// (v12 -> v13, ...) if the record layout changes again.
+void profileSlotPath(uint8_t slot, char* buf, size_t len) {
+  snprintf(buf, len, "/profiles/p%u.dat", slot);
 }
 
-bool load_settings() {
-  settingsFileMissingOnBoot = false;
-  if (!fileSystemExists) {
-    sendToLog("File system not available. Using factory defaults.");
-    applyFactoryDefaultsToSettings();
-    return false;
-  }
-  File f = LittleFS.open("/settings.dat", "r");
+uint8_t pendingProfileWriteSlot = DEFAULT_PROFILE_INDEX;
+void writePendingProfileSlot() {
+  char path[24];
+  profileSlotPath(pendingProfileWriteSlot, path, sizeof(path));
+  File f = LittleFS.open(path, "w");
   if (!f) {
-    settingsFileMissingOnBoot = true;
-    sendToLog("Settings file not found. Creating new file with factory defaults.");
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return true;
-  }
-  SettingsHeader header;
-  if (f.readBytes((char*)&header, sizeof(SettingsHeader)) != sizeof(SettingsHeader)) {
-    sendToLog("Error: Failed to read settings header.");
-    f.close();
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-  if (strncmp(header.magic, "STG", 3) != 0) {
-    sendToLog("Invalid settings file (magic mismatch). Restoring defaults.");
-    f.close();
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-  switch (header.version) {
-    case 2:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V2);
-    case 3:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V3);
-    case 4:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V4);
-    case 5:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V5);
-    case 6:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V6);
-    case 7:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V7);
-    case 8:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS_V8);
-    case 9:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS);
-    case 10:
-      return migrateSettingsFromVersion(f, header, NUM_SETTINGS);
-    default:
-      break;
-  }
-  if (header.version != CURRENT_SETTINGS_VERSION) {
-    sendToLog("Settings version mismatch. File version: " + std::to_string(header.version) + "; Expected version: " + std::to_string(CURRENT_SETTINGS_VERSION));
-    f.close();
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-  // Always boot from profile 1 even if an older file recorded a different default.
-  defaultProfileIndex = DEFAULT_PROFILE_INDEX;
-  size_t bytesRead = f.read(reinterpret_cast<uint8_t*>(settingsProfiles), SETTINGS_DATA_SIZE);
-  f.close();
-  if (bytesRead != SETTINGS_DATA_SIZE) {
-    sendToLog("Warning: Settings data incomplete. Restoring defaults.");
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-  // Verify CRC32 integrity of loaded profile data
-  uint32_t computed = crc32(reinterpret_cast<uint8_t*>(settingsProfiles), SETTINGS_DATA_SIZE);
-  if (computed != header.crc32) {
-    sendToLog("CRC32 mismatch (stored=" + std::to_string(header.crc32) + ", computed=" + std::to_string(computed) + "). Restoring defaults.");
-    applyFactoryDefaultsToSettings();
-    save_settings();
-    return false;
-  }
-  activeProfileIndex = defaultProfileIndex;
-  settings = settingsProfiles[activeProfileIndex];
-  settingsDirty = false;
-  sendToLog("Settings loaded successfully.");
-  return true;
-}
-
-void save_settings() {
-  if (!fileSystemExists) {
-    sendToLog("File system not available.");
+    sendToLog("Error opening profile file for writing.");
     return;
   }
-  File f = LittleFS.open("/settings.dat", "w");
-  if (!f) {
-    sendToLog("Error: Unable to open /settings.dat for writing.");
-    return;
-  }
-  SettingsHeader header;
-  header.magic[0] = 'S'; header.magic[1] = 'T'; header.magic[2] = 'G';
+  ProfileFileHeader header;
+  memcpy(header.magic, "HXP", 3);
   header.version = CURRENT_SETTINGS_VERSION;
-  header.defaultProfileIndex = defaultProfileIndex;
-  header.crc32 = crc32(reinterpret_cast<uint8_t*>(settingsProfiles), SETTINGS_DATA_SIZE);
-  f.write(reinterpret_cast<uint8_t*>(&header), sizeof(SettingsHeader));
-  f.write(reinterpret_cast<uint8_t*>(settingsProfiles), SETTINGS_DATA_SIZE);
+  header.crc32 = crc32(reinterpret_cast<const uint8_t*>(&profileRecords[pendingProfileWriteSlot]),
+                       sizeof(ProfileRecord));
+  f.write(reinterpret_cast<uint8_t*>(&header), sizeof(header));
+  f.write(reinterpret_cast<const uint8_t*>(&profileRecords[pendingProfileWriteSlot]),
+          sizeof(ProfileRecord));
   f.close();
-  sendToLog("Settings saved.");
+}
+
+void writeProfileSlot(uint8_t slot) {
+  if (slot >= PROFILE_COUNT) {
+    return;
+  }
+  pendingProfileWriteSlot = slot;
+  flashSafeWrite(writePendingProfileSlot);
+}
+
+// Read one slot file; on any validation failure only this slot is
+// reset to factory defaults (and rewritten so the next boot is clean).
+void readProfileSlot(uint8_t slot) {
+  char path[24];
+  profileSlotPath(slot, path, sizeof(path));
+  bool ok = false;
+  File f = LittleFS.open(path, "r");
+  if (f) {
+    ProfileFileHeader header;
+    if (f.read(reinterpret_cast<uint8_t*>(&header), sizeof(header)) == sizeof(header)
+        && strncmp(header.magic, "HXP", 3) == 0
+        && header.version == CURRENT_SETTINGS_VERSION
+        && f.read(reinterpret_cast<uint8_t*>(&profileRecords[slot]), sizeof(ProfileRecord))
+             == sizeof(ProfileRecord)
+        && crc32(reinterpret_cast<const uint8_t*>(&profileRecords[slot]), sizeof(ProfileRecord))
+             == header.crc32) {
+      ok = true;
+    }
+    f.close();
+  }
+  if (!ok) {
+    sendToLog("Profile slot " + std::to_string(slot) + " missing or invalid; using defaults.");
+    if (slot == DEFAULT_PROFILE_INDEX) {
+      settingsFileMissingOnBoot = true;  // drives the first-boot LED diagnostic
+    }
+    defaultProfileRecord(profileRecords[slot], slot);
+    writeProfileSlot(slot);
+  }
+}
+
+void load_profiles() {
+  if (!fileSystemExists) {
+    sendToLog("No filesystem. Using default settings.");
+    applyFactoryDefaultsToSettings();
+    return;
+  }
+  if (LittleFS.exists("/settings.dat")) {
+    LittleFS.remove("/settings.dat");
+    sendToLog("Removed legacy /settings.dat (no migration to v12).");
+  }
+  for (uint8_t slot = 0; slot < PROFILE_COUNT; ++slot) {
+    readProfileSlot(slot);
+  }
+  activeProfileIndex = defaultProfileIndex = DEFAULT_PROFILE_INDEX;
+  settings = profileRecords[activeProfileIndex].byteSettings;
+  settingsDirty = false;
 }
 
 void applyDefaultSynthPresets() {
@@ -7504,10 +7643,6 @@ void flashSafeWrite(void (*writeOperation)()) {
   flashWriteInProgress.store(false, std::memory_order_release);
 }
 
-void flashSafeSave() {
-  flashSafeWrite(save_settings);
-}
-
 void flashSafeSaveSynthPresets() {
   flashSafeWrite(save_synth_presets);
 }
@@ -7535,11 +7670,14 @@ void loadSynthPresetFromSlot(uint8_t presetIndex) {
   sendToLog("Loaded synth preset " + std::to_string(presetIndex + 1));
 }
 
-// Restore all settings to the factory defaults.
+// Restore all settings to the factory defaults. User libraries and
+// synth presets are left untouched.
 void restore_default_settings() {
   applyFactoryDefaultsToSettings();
   sendToLog("Default settings restored.");
-  flashSafeSave();
+  for (uint8_t slot = 0; slot < PROFILE_COUNT; ++slot) {
+    writeProfileSlot(slot);
+  }
 }
 
 // --------------------------------------------------------
@@ -7567,9 +7705,10 @@ void checkAndAutoSave() {
   if (millis() - lastSettingsChangeTime <= debounceDelay) {
     return;
   }
-  // Auto-save always snapshots the current settings into profile 1 before writing to disk.
+  // Auto-save always snapshots the current state into slot 0 before writing to disk.
   copyCurrentSettingsToProfile(DEFAULT_PROFILE_INDEX);
-  flashSafeSave();
+  captureMusicalState(profileRecords[DEFAULT_PROFILE_INDEX]);
+  writeProfileSlot(DEFAULT_PROFILE_INDEX);
   settingsDirty = false;
 }
 
@@ -7579,7 +7718,7 @@ void copyCurrentSettingsToProfile(uint8_t profileIndex) {
   }
   // When profileIndex matches the active profile we are already editing its backing array.
   if (profileIndex != activeProfileIndex) {
-    memcpy(settingsProfiles[profileIndex], settings, NUM_SETTINGS);
+    memcpy(profileRecords[profileIndex].byteSettings, settings, NUM_SETTINGS);
   }
 }
 
@@ -7588,7 +7727,9 @@ void saveProfileToSlot(uint8_t profileIndex) {
     return;
   }
   copyCurrentSettingsToProfile(profileIndex);
-  flashSafeSave();
+  captureMusicalState(profileRecords[profileIndex]);
+  profileRecords[profileIndex].slotUsed = 1;
+  writeProfileSlot(profileIndex);
   if (profileIndex == activeProfileIndex) {
     settingsDirty = false;
   }
@@ -7603,9 +7744,10 @@ void setActiveProfile(uint8_t profileIndex) {
     settingsDirty = false;
     return;
   }
-  // Switching profiles swaps the backing array that the runtime reads from.
+  // Switching profiles swaps the backing array that the runtime reads
+  // from; syncSettingsToRuntime() then applies the record's musical state.
   activeProfileIndex = profileIndex;
-  settings = settingsProfiles[activeProfileIndex];
+  settings = profileRecords[activeProfileIndex].byteSettings;
   settingsDirty = false;
   syncSettingsToRuntime();
   sendToLog("Loaded profile " + std::to_string(profileIndex + 1));
@@ -8029,7 +8171,6 @@ uint8_t encodeMPEHighestChannel(void* /*variablePtr*/) {
   return mpeHighestChannel;
 }
 
-
 // --------------------------------------------------------
 // Universal Callback for Persistent Menu Items
 // --------------------------------------------------------
@@ -8094,8 +8235,7 @@ void syncSettingsToRuntime();
 extern bool settingsDirty;
 
 void resetDefaultsMenuCallback() {
-  applyFactoryDefaultsToSettings();
-  flashSafeSave();
+  restore_default_settings();
   syncSettingsToRuntime();
   settingsDirty = false;
   sendToLog("Factory defaults loaded from menu.");
@@ -8648,7 +8788,6 @@ GEMSelect selectGeneralMidi(sizeof(optionByteGeneralMidi) / sizeof(SelectOptionB
 GEMItem menuItemGeneralMidi("GeneralMidi", programChange, selectGeneralMidi, universalSaveCallback,
                             reinterpret_cast<void*>(&callbackInfoProgramChange));
 
-
 // Transpose spinner: generated programmatically instead of 255 hardcoded entries
 constexpr uint16_t TRANSPOSE_COUNT = 255;
 static char transposeLabels[TRANSPOSE_COUNT][5];
@@ -8852,7 +8991,6 @@ void previewColor(GEMPreviewCallbackData previewData) {
   // Refresh the LED display with the new colorMode value
   setLEDcolorCodes();
 }
-
 
 SelectOptionByte optionByteAnimate[] = {
   { "Off", ANIMATE_NONE },
@@ -9524,21 +9662,8 @@ void syncSettingsToRuntime() {
   current.scaleIndex = settingValue(SettingKey::CurrentScale);
   transposeSteps = decodeBiasedSetting(SettingKey::CurrentTransposeSteps);
   performState.transposeSteps = transposeSteps;
-  // expand the persisted factory selections into the parametric state
-  loadFactoryTuning(current.tuningIndex);
-  {
-    const layoutDef& L = layoutOptions[current.layoutIndex];
-    layoutState.setSteps(L.name, L.acrossSteps, L.dnLeftSteps, L.isPortrait);
-    performState.rootHex = L.hexMiddleC;
-  }
-  {
-    const scaleDef& S = scaleOptions[current.scaleIndex];
-    if (S.tuning == ALL_TUNINGS) {
-      scaleState.setAll();
-    } else {
-      scaleState.setFromPattern(S.name, S.pattern, tuningState.degrees);
-    }
-  }
+  // the parametric musical state comes from the active profile record
+  applyMusicalState(profileRecords[activeProfileIndex]);
   layoutRotation = settingValue(SettingKey::LayoutRotation) % 6;
   mirrorLeftRight = settingEnabled(SettingKey::MirrorLeftRight);
   mirrorUpDown = settingEnabled(SettingKey::MirrorUpDown);
@@ -10249,7 +10374,7 @@ void setup() {
   setupPins();
   setupGrid();
   detectHardwareVersion();
-  load_settings();
+  load_profiles();
   load_synth_presets();
   setupLEDs();
   setupGFX();
