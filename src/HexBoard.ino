@@ -11883,7 +11883,16 @@ void loop() {        // run on first core
       Serial.print(" c1=");
       Serial.print(canaryBefore, HEX);
       Serial.print(" c2=");
-      Serial.println(canaryAfter, HEX);
+      Serial.print(canaryAfter, HEX);
+      // sentinel globals: any of these changing unexpectedly = wild write
+      Serial.print(" rdt=");
+      Serial.print(rainbowDegreeTime);
+      Serial.print(" dirty=");
+      Serial.print(settingsDirty ? 1 : 0);
+      Serial.print(" as=");
+      Serial.print(autoSave ? 1 : 0);
+      Serial.print(" trace=");
+      Serial.println(traceLoopsRemaining);
       Serial.flush();
     }
   }
