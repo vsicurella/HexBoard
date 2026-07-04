@@ -8284,9 +8284,15 @@ void checkAndAutoSave() {
     return;
   }
   // Never flash-write mid-performance: the write mutes the synth and
-  // stalls both cores briefly. Wait until no keys are held.
+  // stalls both cores briefly. Wait until no keys are held and no
+  // synth voice is still sounding (including release tails).
   if (!pressedKeyIDs.empty()) {
     return;
+  }
+  for (byte i = 0; i < POLYPHONY_LIMIT; i++) {
+    if (channelInUse[i].load(std::memory_order_relaxed)) {
+      return;
+    }
   }
   // Auto-save always snapshots the current state into slot 0 before writing to disk.
   sendToLog("Auto-save: writing profile slot 0.");
