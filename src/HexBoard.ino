@@ -4592,9 +4592,21 @@ inline void syncAudioDestinationToRuntime() {
 constexpr uint16_t PIEZO_OFF_THRESHOLD = (PWM_BITS == 8) ? 1 : ((PWM_BITS == 9) ? 2 : 4);
 constexpr int32_t METRONOME_BEEP_LEVEL = SHAPE_CLAMP / 3;
 
+// TEMPORARY freeze experiment: when set, the piezo code path runs in
+// full (smoothing, scaling, all ISR math) but the actual PWM duty
+// written to the buzzer pin stays 0. If the freeze disappears with
+// this on, the trigger is the physical PWM output on GPIO23, not the
+// code; if it persists, the trigger is in the piezo math path.
+#define PIEZO_OUTPUT_MUTED_FOR_DIAGNOSIS 1
+
 inline void RAM_FUNC(writeAudioOutputLevels)(uint16_t piezoLevel, uint16_t jackLevel) {
   if (audioD & AUDIO_PIEZO) {
+#if PIEZO_OUTPUT_MUTED_FOR_DIAGNOSIS
+    pwm_set_chan_level(PIEZO_SLICE, PIEZO_CHNL, 0);
+    (void)piezoLevel;
+#else
     pwm_set_chan_level(PIEZO_SLICE, PIEZO_CHNL, piezoLevel);
+#endif
   } else {
     pwm_set_chan_level(PIEZO_SLICE, PIEZO_CHNL, 0);
   }
