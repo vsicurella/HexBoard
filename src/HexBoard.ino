@@ -2680,6 +2680,12 @@ void RAM_FUNC(applyLedCurrentLimitToFrame)() {
   */
 int16_t transformHue(float h) {
   float D = fmod(h, 360);
+  if (D < 0) {
+    D += 360;  // fmod keeps the dividend's sign; wrap negatives into range
+  }
+  if (!(D > 0)) {
+    return 0;  // hue 0 (and NaN) is red; also guards the hueIn[-1] underflow below
+  }
   if (!perceptual) {
     return 65536 * D / 360;
   } else {
@@ -3202,12 +3208,13 @@ void fillColorsDiatonic() {
       c = { HUE_PURPLE, SAT_DULL, VALUE_NORMAL };  // equidistant (e.g. tritone)
     } else if (kOff < kFromUpper) {
       int layer = kOff;  // sharp side
-      float hue = fmodf(360.0f + HUE_ORANGE - (float)(layer - 1) * 36.0f, 360.0f);
+      // positiveMod keeps deep layers (large-step tunings) in hue range
+      float hue = positiveMod((int)(HUE_ORANGE - (layer - 1) * 36), 360);
       byte val = (byte)max((int)VALUE_SHADE, (int)VALUE_NORMAL - (layer - 1) * 16);
       c = { hue, SAT_VIVID, val };
     } else {
       int layer = kFromUpper;  // flat side
-      float hue = fmodf(HUE_BLUE + (float)(layer - 1) * 36.0f, 360.0f);
+      float hue = positiveMod((int)(HUE_BLUE + (layer - 1) * 36), 360);
       byte val = (byte)max((int)VALUE_SHADE, (int)VALUE_NORMAL - (layer - 1) * 16);
       c = { hue, SAT_VIVID, val };
     }
@@ -8276,11 +8283,18 @@ void checkAndAutoSave() {
   if (millis() - lastSettingsChangeTime <= debounceDelay) {
     return;
   }
+  // Never flash-write mid-performance: the write mutes the synth and
+  // stalls both cores briefly. Wait until no keys are held.
+  if (!pressedKeyIDs.empty()) {
+    return;
+  }
   // Auto-save always snapshots the current state into slot 0 before writing to disk.
+  sendToLog("Auto-save: writing profile slot 0.");
   copyCurrentSettingsToProfile(DEFAULT_PROFILE_INDEX);
   captureMusicalState(profileRecords[DEFAULT_PROFILE_INDEX]);
   writeProfileSlot(DEFAULT_PROFILE_INDEX);
   settingsDirty = false;
+  sendToLog("Auto-save: complete.");
 }
 
 void copyCurrentSettingsToProfile(uint8_t profileIndex) {
