@@ -10616,6 +10616,7 @@ void previewPBSpeed(GEMPreviewCallbackData previewData) {
 // --------------------------------------------------------
 void syncSettingsToRuntime() {
   debugMessages = settingEnabled(SettingKey::Debug);
+  debugMessages = true;  // TEMPORARY: force serial logging on for freeze diagnostics
   rotaryInvert = settingEnabled(SettingKey::RotaryInvert);
   autoSave = settingEnabled(SettingKey::AutoSave);
   MPEpitchBendSemis = settingValue(SettingKey::MPEpitchBend);
@@ -11874,9 +11875,9 @@ void loop() {        // run on first core
   if (traceLoopsRemaining > 0) {
     traceLoopsRemaining--;
   }
-  // Once-per-second liveness heartbeat while the synth is enabled
+  // Once-per-second liveness heartbeat
   // (TEMPORARY diagnostic for the mono freeze regression).
-  if (debugMessages && playbackMode != SYNTH_OFF) {
+  if (debugMessages) {
     static uint32_t lastHeartbeatMs = 0;
     if (millis() - lastHeartbeatMs >= 1000) {
       lastHeartbeatMs = millis();
