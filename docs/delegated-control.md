@@ -168,3 +168,38 @@ Keep delegated control separate from user settings unless there is a clear produ
 - settings version/migration behavior
 
 Avoid adding heavy work to delegated-mode button or LED paths. The value of this mode is low-latency host control, and large logs, heap allocation, or blocking operations will make external LED animation and raw input feel sluggish.
+
+## Tuning Library Transfer
+
+The same `F0 7D <command> ... F7` framing carries a chunked-upload protocol for tuning tables, plus list/delete of the user tuning library at `/lib/t`. The host does all format conversion (e.g. Scala `.scl` parsing); the device only accepts serialized `TuningRec` images (372 bytes: 16-byte name, note count, factory index, flags, pad, equal-step cents as a float, then 87 float cents values — little-endian, exactly the firmware struct layout). `tools/hexboard_tuning.py` is the reference host implementation:
+
+```sh
+pip install mido python-rtmidi
+python tools/hexboard_tuning.py upload myscale.scl --name "My Scale"
+python tools/hexboard_tuning.py list
+python tools/hexboard_tuning.py delete "My Scale"
+```
+
+### Commands
+
+| Command | Value | Direction | Payload |
+| --- | --- | --- | --- |
+| `XFER_BEGIN` | `0x10` | host → device | `entryType(0=tuning)`, `nameLen`, `name...`, `size:5`, `crc32:5` |
+| `XFER_DATA` | `0x11` | host → device | `seqHi`, `seqLo`, packed data (≤ 96 septets = 84 raw bytes) |
+| `XFER_END` | `0x12` | host → device | (none) |
+| `LIB_LIST` | `0x13` | host → device | `entryType`; device replies one message per entry (`index`, `nameLen`, `name...`) then a `0x7F` terminator |
+| `LIB_DELETE` | `0x14` | host → device | `entryType`, `nameLen`, `name...` |
+| `XFER_ACK` | `0x15` | device → host | `forCommand`, `seqHi`, `seqLo`, `status` |
+
+### Encoding And Flow Control
+
+- Every message (including `F0`/`F7`) stays within `128` bytes — the MIDI library's default incoming SysEx buffer. Oversized messages are silently dropped by the library, which surfaces as a sequence NACK, not a hang.
+- Data chunks use standard 8-into-7 packing: groups of one MSB septet followed by up to seven low-7-bit bytes. 32-bit values (`size`, `crc32`) are five septets, MSB first.
+- Stop-and-wait: the host sends chunk `N+1` only after the ACK for chunk `N`. A duplicate sequence number is re-ACKed (idempotent); a mismatch is NACKed with the expected sequence so the host can retransmit.
+- Chunks only fill a RAM buffer; the single flash write happens at `XFER_END` after the size, CRC32 (standard reflected `0xEDB88320`, same as `zlib.crc32`), and table validation pass (1–87 strictly-ascending positive cents). The `XFER_END` ACK is sent only after the commit succeeds. Uploads overwrite a library entry with the same name or take the next free slot.
+- A transfer with no activity for `2` seconds is aborted.
+- While delegated mode is active, all library commands are refused with `ERR_MODE` (`1`): delegated-mode SysEx is processed on core 1, and LittleFS writes must stay on core 0.
+
+### Status Codes
+
+`0` OK, `1` refused in delegated mode, `2` bad transfer state, `3` unknown entry type (`1`–`3` are reserved for future layout/scale/color uploads), `4` bad name, `5` bad size, `6` sequence mismatch (ACK carries the expected sequence), `7` CRC mismatch, `8` validation failed (bad table or more than `87` notes), `9` library full (`32` entries), `10` filesystem error.

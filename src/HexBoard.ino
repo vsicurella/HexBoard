@@ -2050,6 +2050,38 @@ void applyMusicalState(const ProfileRecord& r) {
     (r.rootFrequencyHz >= 8.0f && r.rootFrequencyHz <= 20000.0f) ? r.rootFrequencyHz : 261.6255653f;
 }
 
+enum class LibType : uint8_t { Tuning = 0,
+                               Layout = 1,
+                               Scale = 2,
+                               ColorSet = 3 };
+constexpr uint8_t LIB_TYPE_COUNT = 4;
+constexpr uint8_t LIB_MAX_ENTRIES = 32;
+constexpr uint8_t LIB_FILE_VERSION = 1;
+
+struct LibEntryHeader {
+  char magic[2];         // "HX"
+  char type;             // 'T', 'L', 'S', 'C'
+  uint8_t version;       // LIB_FILE_VERSION
+  uint32_t crc32;        // CRC of name + payload
+  uint32_t payloadSize;  // sizeof the Rec that follows the name
+};
+
+struct LibIndexEntry {
+  uint8_t fileId;
+  char name[NAME_FIELD_LEN];
+};
+LibIndexEntry libIndex[LIB_TYPE_COUNT][LIB_MAX_ENTRIES];
+uint8_t libCount[LIB_TYPE_COUNT] = { 0, 0, 0, 0 };
+
+// Scratch payload shared by save/load/upload paths (one at a time).
+union LibPayload {
+  TuningRec tuning;
+  LayoutRec layout;
+  ScaleRec scale;
+  ColorRec colors;
+};
+LibPayload libScratch;
+
 // @presets
 /*
     This section of the code defines
@@ -2491,6 +2523,15 @@ uint32_t delegatedColors[LED_COUNT];
 constexpr byte SYSEX_DELEGATED_ENTER = 1;
 constexpr byte SYSEX_DELEGATED_EXIT = 2;
 constexpr byte SYSEX_LED = 3;
+// Library transfer commands (see docs/delegated-control.md).
+// Tuning tables (serialized TuningRec images) upload in 7-bit chunks;
+// list/delete manage the named user libraries.
+constexpr byte SYSEX_XFER_BEGIN = 0x10;
+constexpr byte SYSEX_XFER_DATA = 0x11;
+constexpr byte SYSEX_XFER_END = 0x12;
+constexpr byte SYSEX_LIB_LIST = 0x13;
+constexpr byte SYSEX_LIB_DELETE = 0x14;
+constexpr byte SYSEX_XFER_ACK = 0x15;
 
 void setupPins() {
   const byte multiplexerPinCount = sizeof(mPin) / sizeof(mPin[0]);
@@ -6766,8 +6807,277 @@ void processLedSysEx(const uint8_t* data, const unsigned int len) {
   }
 }
 
+// @sysexTransfer
+/*
+    Chunked upload of tuning tables into the user library, plus
+    list/delete of library entries, over SysEx (F0 7D <cmd> ... F7).
+    The host does all Scala/.scl parsing (tools/hexboard_tuning.py);
+    the device only receives serialized TuningRec images, validates
+    them, and commits to /lib/t under flashSafeWrite. Every message
+    stays within the MIDI library's 128-byte SysEx buffer, so data
+    chunks carry at most 84 raw bytes (12 groups of 7, packed
+    8-into-7). Stop-and-wait: the host sends chunk N+1 only after the
+    ACK for chunk N. Flash-committing commands are refused while
+    delegated mode is active (its MIDI runs on core 1; LittleFS
+    writes must stay on core 0).
+  */
+constexpr byte XFER_OK = 0;
+constexpr byte XFER_ERR_MODE = 1;      // refused in delegated mode
+constexpr byte XFER_ERR_STATE = 2;     // no transfer in progress / already active
+constexpr byte XFER_ERR_TYPE = 3;      // unknown entry type
+constexpr byte XFER_ERR_NAME = 4;      // bad name
+constexpr byte XFER_ERR_SIZE = 5;      // wrong payload size
+constexpr byte XFER_ERR_SEQ = 6;       // unexpected sequence number
+constexpr byte XFER_ERR_CRC = 7;       // CRC mismatch
+constexpr byte XFER_ERR_VALIDATE = 8;  // payload failed validation (e.g. >87 notes)
+constexpr byte XFER_ERR_FULL = 9;      // library is full
+constexpr byte XFER_ERR_FS = 10;       // filesystem write failed
+
+bool xferActive = false;
+uint8_t xferEntryType = 0;
+char xferName[NAME_FIELD_LEN];
+uint32_t xferExpectedSize = 0;
+uint32_t xferExpectedCrc = 0;
+uint32_t xferReceived = 0;
+uint16_t xferNextSeq = 0;
+uint64_t xferLastActivity = 0;
+constexpr uint64_t XFER_TIMEOUT_MICROS = 2000000ULL;
+
+void sendXferAck(byte forCommand, uint16_t seq, byte status) {
+  byte reply[6] = { 0x7D, SYSEX_XFER_ACK, forCommand,
+                    (byte)((seq >> 7) & 0x7F), (byte)(seq & 0x7F), status };
+  withMIDI([&](auto& M) { M.sendSysEx(sizeof(reply), reply); });
+}
+
+// Decode standard 8-into-7 packing: each group is one MSB septet
+// followed by up to 7 low-7-bit bytes. Returns the raw byte count.
+unsigned decodeSysEx7(const uint8_t* in, unsigned inLen, uint8_t* out, unsigned outMax) {
+  unsigned outLen = 0;
+  unsigned idx = 0;
+  while (idx < inLen && outLen < outMax) {
+    uint8_t msbs = in[idx++];
+    for (byte bit = 0; bit < 7 && idx < inLen && outLen < outMax; bit++) {
+      out[outLen++] = in[idx++] | ((msbs >> bit) & 1 ? 0x80 : 0);
+    }
+  }
+  return outLen;
+}
+uint32_t decodeSysEx32(const uint8_t* in) {  // 5 septets, MSB first
+  uint32_t v = 0;
+  for (byte i = 0; i < 5; i++) {
+    v = (v << 7) | (in[i] & 0x7F);
+  }
+  return v;
+}
+
+// Sanity checks shared by SysEx uploads and defensive file loads.
+bool validateTuningRec(const TuningRec& t) {
+  if (t.noteCount < 1 || t.noteCount > MAX_SCALE_DIVISIONS) return false;
+  float prev = 0.0f;
+  for (int i = 0; i < t.noteCount; i++) {
+    if (!(t.cents[i] > prev)) return false;  // strictly increasing, positive, no NaN
+    prev = t.cents[i];
+  }
+  for (int i = 0; i < NAME_FIELD_LEN && t.name[i] != '\0'; i++) {
+    if (t.name[i] < 32 || t.name[i] > 126) return false;
+  }
+  return true;
+}
+
+void abortSysExTransfer() {
+  xferActive = false;
+  xferReceived = 0;
+  xferNextSeq = 0;
+}
+// Called from loop(): drop a transfer whose host went away.
+void checkSysExTransferTimeout() {
+  if (xferActive && (runTime - xferLastActivity) > XFER_TIMEOUT_MICROS) {
+    sendToLog("SysEx transfer timed out; aborting.");
+    abortSysExTransfer();
+  }
+}
+
+void handleXferBegin(const uint8_t* d, unsigned len) {
+  // payload: entryType, nameLen, name..., size(5), crc(5)
+  if (len < 2) {
+    sendXferAck(SYSEX_XFER_BEGIN, 0, XFER_ERR_SIZE);
+    return;
+  }
+  uint8_t entryType = d[0];
+  uint8_t nameLen = d[1];
+  if (entryType != 0) {  // only tuning tables for now (1-3 reserved)
+    sendXferAck(SYSEX_XFER_BEGIN, 0, XFER_ERR_TYPE);
+    return;
+  }
+  if (nameLen < 1 || nameLen > NAME_MAX || len < 2u + nameLen + 10u) {
+    sendXferAck(SYSEX_XFER_BEGIN, 0, XFER_ERR_NAME);
+    return;
+  }
+  memset(xferName, 0, NAME_FIELD_LEN);
+  for (byte i = 0; i < nameLen; i++) {
+    char c = (char)(d[2 + i] & 0x7F);
+    if (c < 32) {
+      sendXferAck(SYSEX_XFER_BEGIN, 0, XFER_ERR_NAME);
+      return;
+    }
+    xferName[i] = c;
+  }
+  uint32_t size = decodeSysEx32(&d[2 + nameLen]);
+  uint32_t crc = decodeSysEx32(&d[2 + nameLen + 5]);
+  if (size != sizeof(TuningRec)) {
+    sendXferAck(SYSEX_XFER_BEGIN, 0, XFER_ERR_SIZE);
+    return;
+  }
+  xferActive = true;
+  xferEntryType = entryType;
+  xferExpectedSize = size;
+  xferExpectedCrc = crc;
+  xferReceived = 0;
+  xferNextSeq = 0;
+  xferLastActivity = runTime;
+  sendXferAck(SYSEX_XFER_BEGIN, 0, XFER_OK);
+}
+
+void handleXferData(const uint8_t* d, unsigned len) {
+  if (!xferActive) {
+    sendXferAck(SYSEX_XFER_DATA, 0, XFER_ERR_STATE);
+    return;
+  }
+  if (len < 3) {
+    sendXferAck(SYSEX_XFER_DATA, xferNextSeq, XFER_ERR_SIZE);
+    return;
+  }
+  uint16_t seq = ((d[0] & 0x7F) << 7) | (d[1] & 0x7F);
+  xferLastActivity = runTime;
+  if (seq == (uint16_t)(xferNextSeq - 1)) {  // duplicate of the last chunk
+    sendXferAck(SYSEX_XFER_DATA, seq, XFER_OK);
+    return;
+  }
+  if (seq != xferNextSeq) {
+    sendXferAck(SYSEX_XFER_DATA, xferNextSeq, XFER_ERR_SEQ);
+    return;
+  }
+  uint8_t* buffer = reinterpret_cast<uint8_t*>(&libScratch);
+  unsigned space = (xferExpectedSize > xferReceived) ? (xferExpectedSize - xferReceived) : 0;
+  unsigned got = decodeSysEx7(&d[2], len - 2, buffer + xferReceived, space);
+  xferReceived += got;
+  xferNextSeq++;
+  sendXferAck(SYSEX_XFER_DATA, seq, XFER_OK);
+}
+
+void handleXferEnd() {
+  if (!xferActive) {
+    sendXferAck(SYSEX_XFER_END, 0, XFER_ERR_STATE);
+    return;
+  }
+  abortSysExTransfer();  // session over either way
+  if (xferReceived != xferExpectedSize) {
+    sendXferAck(SYSEX_XFER_END, 0, XFER_ERR_SIZE);
+    return;
+  }
+  uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(&libScratch), xferExpectedSize);
+  if (crc != xferExpectedCrc) {
+    sendXferAck(SYSEX_XFER_END, 0, XFER_ERR_CRC);
+    return;
+  }
+  if (!validateTuningRec(libScratch.tuning)) {
+    sendXferAck(SYSEX_XFER_END, 0, XFER_ERR_VALIDATE);
+    return;
+  }
+  libScratch.tuning.factoryIndex = -1;  // uploaded tables are never factory refs
+  if (!commitLibraryEntry(LibType::Tuning, xferName)) {
+    sendXferAck(SYSEX_XFER_END, 0, XFER_ERR_FULL);
+    return;
+  }
+  refreshUserLibraryMenuItems();
+  sendToLog("SysEx tuning upload committed: " + std::string(xferName));
+  sendXferAck(SYSEX_XFER_END, 0, XFER_OK);  // ACK only after the commit succeeded
+}
+
+void handleLibList(const uint8_t* d, unsigned len) {
+  uint8_t entryType = (len >= 1) ? d[0] : 0;
+  if (entryType != 0) {
+    sendXferAck(SYSEX_LIB_LIST, 0, XFER_ERR_TYPE);
+    return;
+  }
+  for (uint8_t i = 0; i < libraryCount(LibType::Tuning); i++) {
+    const char* name = libraryEntryName(LibType::Tuning, i);
+    byte reply[4 + NAME_FIELD_LEN];
+    byte nameLen = 0;
+    while (name[nameLen] != '\0' && nameLen < NAME_FIELD_LEN - 1) nameLen++;
+    reply[0] = 0x7D;
+    reply[1] = SYSEX_LIB_LIST;
+    reply[2] = i;
+    reply[3] = nameLen;
+    for (byte c = 0; c < nameLen; c++) {
+      reply[4 + c] = name[c] & 0x7F;
+    }
+    withMIDI([&](auto& M) { M.sendSysEx(4 + nameLen, reply); });
+  }
+  byte terminator[3] = { 0x7D, SYSEX_LIB_LIST, 0x7F };
+  withMIDI([&](auto& M) { M.sendSysEx(sizeof(terminator), terminator); });
+}
+
+void handleLibDelete(const uint8_t* d, unsigned len) {
+  // payload: entryType, nameLen, name...
+  if (len < 2 || d[0] != 0) {
+    sendXferAck(SYSEX_LIB_DELETE, 0, XFER_ERR_TYPE);
+    return;
+  }
+  uint8_t nameLen = d[1];
+  if (nameLen < 1 || nameLen > NAME_MAX || len < 2u + nameLen) {
+    sendXferAck(SYSEX_LIB_DELETE, 0, XFER_ERR_NAME);
+    return;
+  }
+  char name[NAME_FIELD_LEN] = { 0 };
+  for (byte i = 0; i < nameLen; i++) {
+    name[i] = (char)(d[2 + i] & 0x7F);
+  }
+  for (uint8_t i = 0; i < libraryCount(LibType::Tuning); i++) {
+    if (strncmp(libraryEntryName(LibType::Tuning, i), name, NAME_FIELD_LEN) == 0) {
+      deleteLibraryEntry(LibType::Tuning, i);
+      refreshUserLibraryMenuItems();
+      sendXferAck(SYSEX_LIB_DELETE, 0, XFER_OK);
+      return;
+    }
+  }
+  sendXferAck(SYSEX_LIB_DELETE, 0, XFER_ERR_NAME);
+}
+
+// Route a library-transfer command. Returns true when handled.
+// allowFlash is false in delegated mode (SysEx there runs on core 1,
+// where LittleFS writes are not safe).
+bool dispatchLibrarySysEx(byte command, const uint8_t* payload, unsigned len, bool allowFlash) {
+  switch (command) {
+    case SYSEX_XFER_BEGIN:
+    case SYSEX_XFER_DATA:
+    case SYSEX_XFER_END:
+    case SYSEX_LIB_LIST:
+    case SYSEX_LIB_DELETE:
+      break;
+    default:
+      return false;
+  }
+  if (!allowFlash) {
+    sendXferAck(command, 0, XFER_ERR_MODE);
+    return true;
+  }
+  switch (command) {
+    case SYSEX_XFER_BEGIN: handleXferBegin(payload, len); break;
+    case SYSEX_XFER_DATA: handleXferData(payload, len); break;
+    case SYSEX_XFER_END: handleXferEnd(); break;
+    case SYSEX_LIB_LIST: handleLibList(payload, len); break;
+    case SYSEX_LIB_DELETE: handleLibDelete(payload, len); break;
+    default: break;
+  }
+  return true;
+}
+
 void processDelegatedSysEx(const uint8_t* data, const unsigned int len) {
   if (len < 1) {
+    return;
+  }
+  if (dispatchLibrarySysEx(data[0], &data[1], len - 1, false)) {
     return;
   }
   switch (data[0]) {
@@ -6788,6 +7098,11 @@ void processDelegatedSysEx(const uint8_t* data, const unsigned int len) {
 void processIncomingSysEx(const uint8_t* data, const unsigned int len) {
   if (reportDeviceIdentity(data, len)) {
     return;
+  }
+  if (len >= 4 && data[0] == 0xF0 && data[1] == 0x7D) {
+    if (dispatchLibrarySysEx(data[2], &data[3], len - 4, true)) {
+      return;
+    }
   }
   if ((len == 4) && (data[1] == 0x7D) && (data[2] == SYSEX_DELEGATED_ENTER)) {
     toggleDelegated();
@@ -7551,37 +7866,6 @@ void load_profiles() {
 // Numbered filenames are used because display names may contain
 // characters that are not filesystem-safe. SysEx uploads (see
 // docs/delegated-control.md) land in the same tuning library.
-enum class LibType : uint8_t { Tuning = 0,
-                               Layout = 1,
-                               Scale = 2,
-                               ColorSet = 3 };
-constexpr uint8_t LIB_TYPE_COUNT = 4;
-constexpr uint8_t LIB_MAX_ENTRIES = 32;
-constexpr uint8_t LIB_FILE_VERSION = 1;
-
-struct LibEntryHeader {
-  char magic[2];         // "HX"
-  char type;             // 'T', 'L', 'S', 'C'
-  uint8_t version;       // LIB_FILE_VERSION
-  uint32_t crc32;        // CRC of name + payload
-  uint32_t payloadSize;  // sizeof the Rec that follows the name
-};
-
-struct LibIndexEntry {
-  uint8_t fileId;
-  char name[NAME_FIELD_LEN];
-};
-LibIndexEntry libIndex[LIB_TYPE_COUNT][LIB_MAX_ENTRIES];
-uint8_t libCount[LIB_TYPE_COUNT] = { 0, 0, 0, 0 };
-
-// Scratch payload shared by save/load/upload paths (one at a time).
-union LibPayload {
-  TuningRec tuning;
-  LayoutRec layout;
-  ScaleRec scale;
-  ColorRec colors;
-};
-LibPayload libScratch;
 
 const char* libDirOf(LibType t) {
   switch (t) {
@@ -11588,6 +11872,7 @@ void loop() {        // run on first core
   runMetronome();    // metronome beep/flash modes share the synth tempo
   updateWheels();    // deal with the pitch/mod wheel
   processIncomingMIDI();  // respond to external MIDI input
+  checkSysExTransferTimeout();  // abort stalled library uploads
   animateLEDs();     // deal with animations
   if (!shouldDeferMidiInLedRefresh()) {
     lightUpLEDs();   // refresh LEDs
