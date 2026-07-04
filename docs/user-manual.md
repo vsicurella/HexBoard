@@ -100,7 +100,7 @@ Shows the current tuning name at the top, then:
 - `Create...` opens the equal-temperament builder: pick the period as a ratio (`Numer`/`Denom`, e.g. `2/1` or `3/1`) or in cents, set the number of `Notes`, and confirm. A read-only line shows the period's cents equivalence. After confirming you name the tuning with the character editor and it is saved to your tuning library.
 - The factory tuning list (12 EDO through Carlos Gamma).
 - The `Dynamic JI` / `JI BPM Sync` / `Beat BPM` / `BPM Mult.` controls.
-- Your named user tunings (including tunings uploaded over SysEx).
+- Your named user tunings, including tunings uploaded from a computer: `tools/hexboard_tuning.py` converts Scala `.scl` files (up to `87` notes) and sends them over MIDI SysEx (see the delegated-control reference).
 
 Choosing a factory tuning also resets the layout to the first valid layout for that tuning and the scale to chromatic / none.
 
@@ -479,7 +479,7 @@ That is expected when you only changed color, brightness, or animation settings.
 
 ### The board resets when lots of LEDs turn white
 
-That usually means the LED draw is too high for the current power source. Lower `Brightness`, lower `Rest Bright`, or (most importantly) set `LED Limit` in `Color Options` to a safer value such as `500 mA`, `1.0 A`, or the factory-default `1.5 A`.
+That usually means the LED draw is too high for the current power source. Lower `Brightness`, lower `Rest Bright`, or (most importantly) set `LED Limit` in `Colors & LEDs` to a safer value such as `500 mA`, `1.0 A`, or the factory-default `1.5 A`.
 
 ### A tuning change reshuffled everything
 

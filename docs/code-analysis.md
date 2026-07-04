@@ -467,10 +467,9 @@ The GEM menu is built around persistent callback metadata:
 
 Current top-level user pages are:
 
-- `Tuning`
-- `Layout`
-- `Scales`
-- `Color Options`
+- `Layout Creator` (with `Tuning`, `Layout` > `Steps`/`Gral`, `Color` > `Degrees`/`Gral`, `Root Key`, and `Root Freq` beneath it)
+- `Scales` (with a `Create` > `Degrees`/`Gral` branch)
+- `Colors & LEDs`
 - `Synth Options`
 - `MIDI Options`
 - `Control Wheel`
