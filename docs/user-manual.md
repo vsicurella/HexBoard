@@ -78,10 +78,9 @@ The panic stop sends note-off style cleanup and clears active output. It is the 
 
 The main menu includes:
 
-- `Tuning`
-- `Layout`
+- `Layout Creator`
 - `Scales`
-- `Color Options`
+- `Colors & LEDs`
 - `Synth Options`
 - `MIDI Options`
 - `Control Wheel`
@@ -90,52 +89,60 @@ The main menu includes:
 - `Load`
 - `Advanced`
 
-### Tuning
+### Layout Creator
 
-Use this section to choose the pitch system the whole board runs on.
+Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor.
 
-You can change:
+#### Layout Creator > Tuning
 
-- The active tuning
-- `Dynamic JI`
-- `JI BPM Sync`
-- `Beat BPM`
-- `BPM Mult.`
+Shows the current tuning name at the top, then:
 
-Changing tuning also resets:
+- `Create...` opens the equal-temperament builder: pick the period as a ratio (`Numer`/`Denom`, e.g. `2/1` or `3/1`) or in cents, set the number of `Notes`, and confirm. A read-only line shows the period's cents equivalence. After confirming you name the tuning with the character editor and it is saved to your tuning library.
+- The factory tuning list (12 EDO through Carlos Gamma).
+- The `Dynamic JI` / `JI BPM Sync` / `Beat BPM` / `BPM Mult.` controls.
+- Your named user tunings (including tunings uploaded over SysEx).
 
-- Layout to the first valid layout for that tuning
-- Scale to chromatic / none
-- Key to `C`
+Choosing a factory tuning also resets the layout to the first valid layout for that tuning and the scale to chromatic / none.
 
-### Layout
+#### Layout Creator > Layout
 
-Use this page to change how pitch moves across the hex grid.
+Shows the current layout name, then:
 
-Options include:
-
-- Layout choice
-- `Mirror Ver.`
-- `Mirror Hor.`
-- `Rotate`
+- `Steps` lets you define a layout directly by its two step sizes: `Across` (one hex to the right) and `Dn-Left` (one hex down-left), then `Apply`.
+- `Gral` builds a layout from Erv Wilson's generalized keyboard parameters: `Period`, `Generator`, `Size` (snapped to a valid MOS size), `Offset`, and a `Lock to tuning` toggle that pins the period to the tuning's note count. `Apply` derives the step vectors.
+- `Save As...` names the current layout into your layout library.
+- The factory layout list for the current tuning, then `Mirror Ver.` / `Mirror Hor.` / `Rotate`, then your named user layouts.
 
 Changing layout remaps button pitches. The screen orientation may also change to match the selected layout.
 
+#### Layout Creator > Color
+
+- `Degrees` lists every scale degree with its current color as a hex code. Selecting one opens an editor with `Hue` / `Sat` / `Val` spinners that preview live on the board; `Done` keeps the color. Editing switches the color mode to `Custom`.
+- `Gral` generates color groups from the generator chain (using the parameters set in Layout > Gral): group 0 is the nominal "white key" scale and the remaining degrees are tiered like accidentals. Each group's color can then be edited the same way.
+
+#### Root Key and Root Frequency
+
+- `Root Key` picks which physical button is the first scale degree. Press the key you want on the board (it blinks white while everything else dims), or turn the knob; click to confirm, or press a side command button to cancel.
+- `Root Freq` sets the root key's pitch in Hz (default `261.63`, middle C).
+
 ### Scales
 
-Use this page to constrain the playable notes and recolor the surface.
+Use this page to constrain the playable notes.
 
-Options include:
-
-- Key
-- `Scale Lock`
-- Scale selection
+- `Create` > `Degrees` toggles each scale degree on or off, re-lighting the board live.
+- `Create` > `Gral` generates the scale from the Gral parameters (period locked to the tuning size): the nominal group becomes the scale.
+- `Create` > `Save As...` names the scale into your scale library.
+- `Scale Lock`, then the factory scale list for the current tuning, then your named user scales.
 
 When `Scale Lock` is enabled, out-of-scale notes stop responding to presses.
 
-### Color Options
+### The Name Editor
 
-This page controls LED appearance.
+Wherever a name is entered (profiles, tunings, layouts, scales), the same editor appears: turn to move the cursor across 14 character cells, click a cell to spin through characters (capitals first, then lowercase in reverse, then symbols), click again to set it and advance. Move past the last cell to reach `OK` (which trims trailing spaces) or `CANCEL`.
+
+### Colors & LEDs
+
+This page controls global LED appearance.
 
 Options include:
 
@@ -146,7 +153,7 @@ Options include:
 - `Rest Bright`
 - `Dim Bright`
 
-Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, and `Diatonic`. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
+Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, `Diatonic`, and `Custom` (the user-edited degree color table from Layout Creator > Color). Every mode follows the active tuning's cents table, so they work in unequal tunings too. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
 
 `LED Limit` helps prevent power problems by lowering LED output when a bright setting would draw too much current. This matters most in bright modes such as `Filament` and `Diatonic`. `Off` leaves the LEDs uncapped and can cause resets at extreme brightness. The numbered limits use hardware-specific calibration tables for `V1.1` and `V1.2` boards. The factory default is `1.5 A`, calibrated to provide a similar actual USB-side draw on both hardware revisions and stable behavior on most power supplies.
 
@@ -349,23 +356,14 @@ pitch-bend and modulation messages.
 
 ### Save And Load
 
-HexBoard supports `9` profile slots:
-
-- `Boot/Auto-Save Slot`
-- `Slot 1`
-- `Slot 2`
-- `Slot 3`
-- `Slot 4`
-- `Slot 5`
-- `Slot 6`
-- `Slot 7`
-- `Slot 8`
+HexBoard supports `9` profile slots. Slot `0` is the fixed `Boot/Auto` slot; slots `1` through `8` carry user-chosen names, shown as `1:My Setup` in both the Save and Load lists.
 
 How it behaves:
 
-- Auto-save always snapshots the current setup back into the `Boot/Auto-Save Slot`
-- Loading a slot immediately replaces the current setup
-- Saving stores the current setup in the chosen slot
+- Auto-save always snapshots the current setup back into slot `0`
+- Loading a slot immediately replaces the current setup (tuning, layout, colors, scale, root, and all options)
+- Saving to slots `1`-`8` first opens the name editor so you can name (or rename) the slot, then stores the current setup there
+- Saving to slot `0` stores immediately without renaming
 
 ### Advanced
 
