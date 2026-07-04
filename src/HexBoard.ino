@@ -92,7 +92,12 @@ class colorDef;
 struct SynthPresetSlot;
 struct GralParams;
 struct GralParamsRec;
+struct TuningRec;
+struct LayoutRec;
+struct ColorRec;
+struct ScaleRec;
 struct ProfileRecord;
+enum class LibType : uint8_t;
 
 // Software-detected hardware revision.
 constexpr byte HARDWARE_UNKNOWN = 0;
@@ -1939,86 +1944,106 @@ static std::string unpackName(const char* field) {
   return std::string(buf);
 }
 
+// Snapshot / restore helpers, one per state object, so profile
+// records and library entries share the same serialization.
+void captureTuningRec(TuningRec& t) {
+  packName(tuningState.name, t.name);
+  t.noteCount = static_cast<uint8_t>(tuningState.degrees);
+  t.factoryIndex = tuningState.factoryIndex;
+  t.flags = tuningState.isEqual ? 1 : 0;
+  t.pad = 0;
+  t.etStepCents = tuningState.etStepCents;
+  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+    t.cents[i] = (i < tuningState.degrees) ? tuningState.centsAbove[i + 1] : 0.0f;
+  }
+}
+void applyTuningRec(const TuningRec& t) {
+  if (t.factoryIndex >= 0 && t.factoryIndex < TUNINGCOUNT) {
+    loadFactoryTuning(t.factoryIndex);
+  } else if (t.flags & 1) {
+    tuningState.setEqualStep(unpackName(t.name), t.noteCount, t.etStepCents);
+  } else if (!tuningState.setTable(unpackName(t.name), t.noteCount, t.cents)) {
+    loadFactoryTuning(TUNING_12EDO);  // corrupted table; fail safe
+  }
+}
+void captureLayoutRec(LayoutRec& l) {
+  packName(layoutState.name, l.name);
+  l.acrossSteps = layoutState.acrossSteps;
+  l.dnLeftSteps = layoutState.dnLeftSteps;
+  l.flags = layoutState.isPortrait ? 1 : 0;
+  l.pad = 0;
+  packGralRec(layoutState.gral, l.gral);
+}
+void applyLayoutRec(const LayoutRec& l) {
+  layoutState.setSteps(unpackName(l.name), l.acrossSteps, l.dnLeftSteps, l.flags & 1);
+  unpackGralRec(l.gral, layoutState.gral);
+}
+void captureColorRec(ColorRec& c) {
+  c.flags = 0;
+  c.groupCount = colorState.groupCount;
+  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+    const colorDef& col = colorState.colorOfDegree[i];
+    c.hueTenths[i] = static_cast<uint16_t>(col.hue * 10.0f) % 3600;
+    c.sat[i] = col.sat;
+    c.val[i] = col.val;
+    c.groupOfDegree[i] = colorState.groupOfDegree[i];
+  }
+  c.pad = 0;
+  packGralRec(colorState.gral, c.gral);
+  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
+    const colorDef& col = colorState.groupColor[g];
+    c.groupHueTenths[g] = static_cast<uint16_t>(col.hue * 10.0f) % 3600;
+    c.groupSat[g] = col.sat;
+    c.groupVal[g] = col.val;
+  }
+}
+void applyColorRec(const ColorRec& c) {
+  colorState.groupCount = (c.groupCount > MAX_COLOR_GROUPS) ? MAX_COLOR_GROUPS : c.groupCount;
+  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+    colorState.colorOfDegree[i] = { c.hueTenths[i] / 10.0f, c.sat[i], c.val[i] };
+    colorState.groupOfDegree[i] = c.groupOfDegree[i];
+  }
+  unpackGralRec(c.gral, colorState.gral);
+  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
+    colorState.groupColor[g] = { c.groupHueTenths[g] / 10.0f, c.groupSat[g], c.groupVal[g] };
+  }
+}
+void captureScaleRec(ScaleRec& sc) {
+  packName(scaleState.name, sc.name);
+  memset(sc.mask, 0, sizeof(sc.mask));
+  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
+    if (scaleState.contains(d)) sc.mask[d >> 3] |= (1 << (d & 7));
+  }
+  sc.flags = 0;
+  packGralRec(scaleState.gral, sc.gral);
+}
+void applyScaleRec(const ScaleRec& sc) {
+  scaleState.name = unpackName(sc.name);
+  scaleState.mask[0] = scaleState.mask[1] = scaleState.mask[2] = 0;
+  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
+    if (sc.mask[d >> 3] & (1 << (d & 7))) scaleState.set(static_cast<uint8_t>(d), true);
+  }
+  unpackGralRec(sc.gral, scaleState.gral);
+}
+
 // Snapshot the live musical state into a record (byteSettings and
 // profile name are managed by the caller).
 void captureMusicalState(ProfileRecord& r) {
   r.rootHex = performState.rootHex;
   r.rootFrequencyHz = performState.rootFrequencyHz;
-  // tuning
-  packName(tuningState.name, r.tuning.name);
-  r.tuning.noteCount = static_cast<uint8_t>(tuningState.degrees);
-  r.tuning.factoryIndex = tuningState.factoryIndex;
-  r.tuning.flags = tuningState.isEqual ? 1 : 0;
-  r.tuning.pad = 0;
-  r.tuning.etStepCents = tuningState.etStepCents;
-  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
-    r.tuning.cents[i] = (i < tuningState.degrees) ? tuningState.centsAbove[i + 1] : 0.0f;
-  }
-  // layout
-  packName(layoutState.name, r.layout.name);
-  r.layout.acrossSteps = layoutState.acrossSteps;
-  r.layout.dnLeftSteps = layoutState.dnLeftSteps;
-  r.layout.flags = layoutState.isPortrait ? 1 : 0;
-  r.layout.pad = 0;
-  packGralRec(layoutState.gral, r.layout.gral);
-  // color
-  r.color.flags = 0;
-  r.color.groupCount = colorState.groupCount;
-  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
-    const colorDef& c = colorState.colorOfDegree[i];
-    r.color.hueTenths[i] = static_cast<uint16_t>(c.hue * 10.0f) % 3600;
-    r.color.sat[i] = c.sat;
-    r.color.val[i] = c.val;
-    r.color.groupOfDegree[i] = colorState.groupOfDegree[i];
-  }
-  r.color.pad = 0;
-  packGralRec(colorState.gral, r.color.gral);
-  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
-    const colorDef& c = colorState.groupColor[g];
-    r.color.groupHueTenths[g] = static_cast<uint16_t>(c.hue * 10.0f) % 3600;
-    r.color.groupSat[g] = c.sat;
-    r.color.groupVal[g] = c.val;
-  }
-  // scale
-  packName(scaleState.name, r.scale.name);
-  memset(r.scale.mask, 0, sizeof(r.scale.mask));
-  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
-    if (scaleState.contains(d)) r.scale.mask[d >> 3] |= (1 << (d & 7));
-  }
-  r.scale.flags = 0;
-  packGralRec(scaleState.gral, r.scale.gral);
+  captureTuningRec(r.tuning);
+  captureLayoutRec(r.layout);
+  captureColorRec(r.color);
+  captureScaleRec(r.scale);
 }
 
 // Restore the live musical state from a record. The caller follows
 // up with the usual refresh chain (updateLayoutAndRotate etc.).
 void applyMusicalState(const ProfileRecord& r) {
-  if (r.tuning.factoryIndex >= 0 && r.tuning.factoryIndex < TUNINGCOUNT) {
-    loadFactoryTuning(r.tuning.factoryIndex);
-  } else if (r.tuning.flags & 1) {
-    tuningState.setEqualStep(unpackName(r.tuning.name), r.tuning.noteCount, r.tuning.etStepCents);
-  } else {
-    if (!tuningState.setTable(unpackName(r.tuning.name), r.tuning.noteCount, r.tuning.cents)) {
-      loadFactoryTuning(TUNING_12EDO);  // corrupted table; fail safe
-    }
-  }
-  layoutState.setSteps(unpackName(r.layout.name), r.layout.acrossSteps, r.layout.dnLeftSteps,
-                       r.layout.flags & 1);
-  unpackGralRec(r.layout.gral, layoutState.gral);
-  colorState.groupCount = (r.color.groupCount > MAX_COLOR_GROUPS) ? MAX_COLOR_GROUPS : r.color.groupCount;
-  for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
-    colorState.colorOfDegree[i] = { r.color.hueTenths[i] / 10.0f, r.color.sat[i], r.color.val[i] };
-    colorState.groupOfDegree[i] = r.color.groupOfDegree[i];
-  }
-  unpackGralRec(r.color.gral, colorState.gral);
-  for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
-    colorState.groupColor[g] = { r.color.groupHueTenths[g] / 10.0f, r.color.groupSat[g], r.color.groupVal[g] };
-  }
-  scaleState.name = unpackName(r.scale.name);
-  scaleState.mask[0] = scaleState.mask[1] = scaleState.mask[2] = 0;
-  for (int d = 0; d < MAX_SCALE_DIVISIONS; d++) {
-    if (r.scale.mask[d >> 3] & (1 << (d & 7))) scaleState.set(static_cast<uint8_t>(d), true);
-  }
-  unpackGralRec(r.scale.gral, scaleState.gral);
+  applyTuningRec(r.tuning);
+  applyLayoutRec(r.layout);
+  applyColorRec(r.color);
+  applyScaleRec(r.scale);
   performState.rootHex = (r.rootHex < PLAYABLE_BUTTON_COUNT) ? r.rootHex : 64;
   performState.rootFrequencyHz =
     (r.rootFrequencyHz >= 8.0f && r.rootFrequencyHz <= 20000.0f) ? r.rootFrequencyHz : 261.6255653f;
@@ -7500,6 +7525,255 @@ void load_profiles() {
   activeProfileIndex = defaultProfileIndex = DEFAULT_PROFILE_INDEX;
   settings = profileRecords[activeProfileIndex].byteSettings;
   settingsDirty = false;
+  rebuildAllLibraryIndexes();
+}
+
+// --------------------------------------------------------
+// Named user libraries: /lib/<t|l|s|c>/NN.dat
+// --------------------------------------------------------
+// Standalone user-saved tunings, layouts, scales, and color sets
+// that appear in the menus alongside the factory presets. Each file
+// is a LibEntryHeader + a 16-byte display name + one serialized Rec.
+// Numbered filenames are used because display names may contain
+// characters that are not filesystem-safe. SysEx uploads (see
+// docs/delegated-control.md) land in the same tuning library.
+enum class LibType : uint8_t { Tuning = 0,
+                               Layout = 1,
+                               Scale = 2,
+                               ColorSet = 3 };
+constexpr uint8_t LIB_TYPE_COUNT = 4;
+constexpr uint8_t LIB_MAX_ENTRIES = 32;
+constexpr uint8_t LIB_FILE_VERSION = 1;
+
+struct LibEntryHeader {
+  char magic[2];         // "HX"
+  char type;             // 'T', 'L', 'S', 'C'
+  uint8_t version;       // LIB_FILE_VERSION
+  uint32_t crc32;        // CRC of name + payload
+  uint32_t payloadSize;  // sizeof the Rec that follows the name
+};
+
+struct LibIndexEntry {
+  uint8_t fileId;
+  char name[NAME_FIELD_LEN];
+};
+LibIndexEntry libIndex[LIB_TYPE_COUNT][LIB_MAX_ENTRIES];
+uint8_t libCount[LIB_TYPE_COUNT] = { 0, 0, 0, 0 };
+
+// Scratch payload shared by save/load/upload paths (one at a time).
+union LibPayload {
+  TuningRec tuning;
+  LayoutRec layout;
+  ScaleRec scale;
+  ColorRec colors;
+};
+LibPayload libScratch;
+
+const char* libDirOf(LibType t) {
+  switch (t) {
+    case LibType::Tuning: return "/lib/t";
+    case LibType::Layout: return "/lib/l";
+    case LibType::Scale: return "/lib/s";
+    default: return "/lib/c";
+  }
+}
+char libTypeCharOf(LibType t) {
+  switch (t) {
+    case LibType::Tuning: return 'T';
+    case LibType::Layout: return 'L';
+    case LibType::Scale: return 'S';
+    default: return 'C';
+  }
+}
+size_t libPayloadSizeOf(LibType t) {
+  switch (t) {
+    case LibType::Tuning: return sizeof(TuningRec);
+    case LibType::Layout: return sizeof(LayoutRec);
+    case LibType::Scale: return sizeof(ScaleRec);
+    default: return sizeof(ColorRec);
+  }
+}
+void libEntryPath(LibType t, uint8_t fileId, char* buf, size_t len) {
+  snprintf(buf, len, "%s/%02u.dat", libDirOf(t), fileId);
+}
+
+// Scan one library directory and cache entry names for the menus.
+void rebuildLibraryIndex(LibType t) {
+  uint8_t typeIdx = static_cast<uint8_t>(t);
+  libCount[typeIdx] = 0;
+  if (!fileSystemExists) return;
+  for (uint8_t fileId = 0; fileId < LIB_MAX_ENTRIES; fileId++) {
+    char path[24];
+    libEntryPath(t, fileId, path, sizeof(path));
+    File f = LittleFS.open(path, "r");
+    if (!f) continue;
+    LibEntryHeader header;
+    char name[NAME_FIELD_LEN];
+    if (f.read(reinterpret_cast<uint8_t*>(&header), sizeof(header)) == sizeof(header)
+        && strncmp(header.magic, "HX", 2) == 0
+        && header.type == libTypeCharOf(t)
+        && header.version == LIB_FILE_VERSION
+        && header.payloadSize == libPayloadSizeOf(t)
+        && f.read(reinterpret_cast<uint8_t*>(name), NAME_FIELD_LEN) == NAME_FIELD_LEN) {
+      LibIndexEntry& e = libIndex[typeIdx][libCount[typeIdx]++];
+      e.fileId = fileId;
+      memcpy(e.name, name, NAME_FIELD_LEN);
+      e.name[NAME_FIELD_LEN - 1] = '\0';
+    }
+    f.close();
+  }
+}
+void rebuildAllLibraryIndexes() {
+  for (uint8_t t = 0; t < LIB_TYPE_COUNT; t++) {
+    rebuildLibraryIndex(static_cast<LibType>(t));
+  }
+}
+
+uint8_t libraryCount(LibType t) {
+  return libCount[static_cast<uint8_t>(t)];
+}
+const char* libraryEntryName(LibType t, uint8_t index) {
+  if (index >= libraryCount(t)) return "";
+  return libIndex[static_cast<uint8_t>(t)][index].name;
+}
+
+// Read one entry's payload into libScratch, validating the CRC.
+bool readLibraryPayload(LibType t, uint8_t index) {
+  if (index >= libraryCount(t)) return false;
+  char path[24];
+  libEntryPath(t, libIndex[static_cast<uint8_t>(t)][index].fileId, path, sizeof(path));
+  File f = LittleFS.open(path, "r");
+  if (!f) return false;
+  LibEntryHeader header;
+  char name[NAME_FIELD_LEN];
+  size_t payloadSize = libPayloadSizeOf(t);
+  bool ok = f.read(reinterpret_cast<uint8_t*>(&header), sizeof(header)) == sizeof(header)
+            && f.read(reinterpret_cast<uint8_t*>(name), NAME_FIELD_LEN) == NAME_FIELD_LEN
+            && f.read(reinterpret_cast<uint8_t*>(&libScratch), payloadSize) == payloadSize;
+  f.close();
+  if (!ok) return false;
+  // CRC covers name + payload
+  uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(name), NAME_FIELD_LEN);
+  crc = ~crc;  // continue the running CRC across both spans
+  for (size_t i = 0; i < payloadSize; i++) {
+    crc ^= reinterpret_cast<const uint8_t*>(&libScratch)[i];
+    for (int j = 0; j < 8; j++) {
+      crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
+    }
+  }
+  crc = ~crc;
+  return crc == header.crc32;
+}
+
+// Apply a validated library entry to the running state. The caller
+// runs the appropriate refresh chain afterwards.
+bool loadLibraryEntry(LibType t, uint8_t index) {
+  if (!readLibraryPayload(t, index)) return false;
+  switch (t) {
+    case LibType::Tuning: applyTuningRec(libScratch.tuning); break;
+    case LibType::Layout: applyLayoutRec(libScratch.layout); break;
+    case LibType::Scale: applyScaleRec(libScratch.scale); break;
+    default: applyColorRec(libScratch.colors); break;
+  }
+  markSettingsDirty();
+  return true;
+}
+
+// Deferred write state (flashSafeWrite takes a plain function pointer).
+LibType pendingLibType = LibType::Tuning;
+uint8_t pendingLibFileId = 0;
+char pendingLibName[NAME_FIELD_LEN];
+void writePendingLibEntry() {
+  char path[24];
+  libEntryPath(pendingLibType, pendingLibFileId, path, sizeof(path));
+  File f = LittleFS.open(path, "w");
+  if (!f) {
+    sendToLog("Error opening library file for writing.");
+    return;
+  }
+  size_t payloadSize = libPayloadSizeOf(pendingLibType);
+  LibEntryHeader header;
+  memcpy(header.magic, "HX", 2);
+  header.type = libTypeCharOf(pendingLibType);
+  header.version = LIB_FILE_VERSION;
+  header.payloadSize = payloadSize;
+  uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(pendingLibName), NAME_FIELD_LEN);
+  crc = ~crc;
+  for (size_t i = 0; i < payloadSize; i++) {
+    crc ^= reinterpret_cast<const uint8_t*>(&libScratch)[i];
+    for (int j = 0; j < 8; j++) {
+      crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
+    }
+  }
+  header.crc32 = ~crc;
+  f.write(reinterpret_cast<uint8_t*>(&header), sizeof(header));
+  f.write(reinterpret_cast<const uint8_t*>(pendingLibName), NAME_FIELD_LEN);
+  f.write(reinterpret_cast<const uint8_t*>(&libScratch), payloadSize);
+  f.close();
+}
+
+// Write libScratch as a named entry: overwrite an existing entry of
+// the same name, otherwise take the next free file id. Returns false
+// when the library is full.
+bool commitLibraryEntry(LibType t, const char* name) {
+  if (!fileSystemExists) return false;
+  uint8_t typeIdx = static_cast<uint8_t>(t);
+  int fileId = -1;
+  for (uint8_t i = 0; i < libCount[typeIdx]; i++) {
+    if (strncmp(libIndex[typeIdx][i].name, name, NAME_FIELD_LEN) == 0) {
+      fileId = libIndex[typeIdx][i].fileId;  // overwrite by name
+      break;
+    }
+  }
+  if (fileId < 0) {
+    bool used[LIB_MAX_ENTRIES] = { false };
+    for (uint8_t i = 0; i < libCount[typeIdx]; i++) {
+      used[libIndex[typeIdx][i].fileId] = true;
+    }
+    for (uint8_t id = 0; id < LIB_MAX_ENTRIES; id++) {
+      if (!used[id]) {
+        fileId = id;
+        break;
+      }
+    }
+  }
+  if (fileId < 0) {
+    sendToLog("Library is full.");
+    return false;
+  }
+  pendingLibType = t;
+  pendingLibFileId = static_cast<uint8_t>(fileId);
+  memset(pendingLibName, 0, NAME_FIELD_LEN);
+  strncpy(pendingLibName, name, NAME_FIELD_LEN - 1);
+  flashSafeWrite(writePendingLibEntry);
+  rebuildLibraryIndex(t);
+  return true;
+}
+
+// Capture the relevant piece of the current state and save it under
+// the given name.
+bool saveLibraryEntry(LibType t, const char* name) {
+  switch (t) {
+    case LibType::Tuning: captureTuningRec(libScratch.tuning); break;
+    case LibType::Layout: captureLayoutRec(libScratch.layout); break;
+    case LibType::Scale: captureScaleRec(libScratch.scale); break;
+    default: captureColorRec(libScratch.colors); break;
+  }
+  return commitLibraryEntry(t, name);
+}
+
+void deletePendingLibEntry() {
+  char path[24];
+  libEntryPath(pendingLibType, pendingLibFileId, path, sizeof(path));
+  LittleFS.remove(path);
+}
+bool deleteLibraryEntry(LibType t, uint8_t index) {
+  if (index >= libraryCount(t)) return false;
+  pendingLibType = t;
+  pendingLibFileId = libIndex[static_cast<uint8_t>(t)][index].fileId;
+  flashSafeWrite(deletePendingLibEntry);
+  rebuildLibraryIndex(t);
+  return true;
 }
 
 void applyDefaultSynthPresets() {
