@@ -46,12 +46,14 @@ The `Makefile` currently compiles with:
 
 - Board: `rp2040:rp2040:generic`
 - Flash: `16 MB`, split as `8 MB` sketch / `8 MB` LittleFS
-- CPU: `250 MHz`
+- CPU: `133 MHz` (stock clock; see the overclock warning below)
 - Boot stage 2: `Generic SPI /4`
 - USB stack: `tinyusb`
 
 If you build manually, match the options in `Makefile` and the header comment in `src/HexBoard.ino`.
-The `Generic SPI /4` boot2 selection is required for the local `250 MHz` build to avoid overdriving external flash; `Generic SPI /2` may compile but can crash the board at runtime. The higher CPU clock gives the synth ISR enough headroom for dense AHDSR and FX-envelope patches that can otherwise report overruns.
+Do not restore the `250 MHz` overclock without hardware validation: with the piezo buzzer's PWM output switching, that clock hard-froze core 0 on a V1.2 board (random-address lockups of the flash-executing core while the RAM-resident audio ISR kept playing — the classic signature of marginal XIP under electrical noise). The A/B isolation: running the full piezo code path with the physical PWM write muted was stable at `250 MHz`; enabling the output froze within seconds at both 8- and 10-bit PWM; stock `133 MHz` with output enabled is stable. The overclock had been added for synth ISR headroom on dense AHDSR/FX patches — measured mono ISR load at `133 MHz` is about `5 µs` of the `24 µs` budget, so re-test high polyphony before assuming the headroom is needed. `Generic SPI /4` boot2 is retained either way; `Generic SPI /2` can overclock external flash and crash at runtime.
+
+Related permanent safety nets from that investigation: hard faults on either core now record the faulting PC/LR/core in watchdog scratch registers and reboot instead of hanging (`isr_hardfault` / `reportLastFault()`, decode addresses with `addr2line` against the build ELF), and auto-save defers flash writes while keys are held or synth voices are sounding.
 
 The `Makefile` accepts `PWM_BITS=8`, `PWM_BITS=9`, or `PWM_BITS=10` for onboard synth PWM comparisons:
 
@@ -339,12 +341,12 @@ When changing synth-related behavior, review:
 - arpeggiator timing update path
 - flash-save muting behavior
 
-The synth PWM defaults to `10` bits as a compromise between quantization noise
-and PWM-carrier artifacts. At the project's `250 MHz` build target, the carrier
-is roughly `488 kHz` in `8`-bit mode, `244 kHz` in `9`-bit mode, and `122 kHz`
-in `10`-bit mode. High-register sine tones can get harsher on the jack path as
-the carrier moves closer to the audio band, so `9`-bit and `8`-bit builds are
-useful fallback comparisons.
+The synth PWM defaults to `8` bits — the configuration validated stable with
+the buzzer at the `133 MHz` build target, where the carrier is roughly
+`261 kHz` in `8`-bit mode, `130 kHz` in `9`-bit mode, and `65 kHz` in `10`-bit
+mode. Higher bit depths lower quantization noise but move the carrier closer
+to the audio band (harsher high-register sines on the jack path) and were not
+re-validated after the clock change.
 
 The sine wavetable now uses linear interpolation between adjacent `256`-entry
 table samples, reusing the low `8` bits of the existing `16`-bit phase

@@ -2,7 +2,7 @@
 
 > File: `src/HexBoard.ino`
 > Current shape: one Arduino sketch, about `7,300` lines
-> Target: Generic RP2040 at `250 MHz`, `16 MB` flash split as `8 MB` sketch / `8 MB` LittleFS, TinyUSB, Generic SPI `/4` boot2, NeoPixels, SH1107 OLED, rotary encoder, piezo output, and hardware `V1.2` audio jack support
+> Target: Generic RP2040 at `133 MHz` (stock clock — the earlier `250 MHz` overclock froze core 0 under piezo PWM switching; see the developer guide), `16 MB` flash split as `8 MB` sketch / `8 MB` LittleFS, TinyUSB, Generic SPI `/4` boot2, NeoPixels, SH1107 OLED, rotary encoder, piezo output, and hardware `V1.2` audio jack support
 
 This document describes the current firmware structure. It intentionally avoids exact line-number references because the sketch changes often. Use the `// @...` section tags in `src/HexBoard.ino` and `rg` searches as the source navigation method.
 
@@ -370,10 +370,11 @@ Key implementation facts:
 - `8`, `9`, and `10` bit PWM builds are supported. `9`-bit mode is available
   as a midpoint between `8`-bit quantization noise and `10`-bit carrier
   artifacts.
-- At the project's `250 MHz` build target, the carrier is about `488 kHz` in
-  `8`-bit mode, `244 kHz` in `9`-bit mode, and `122 kHz` in `10`-bit mode.
+- At the project's `133 MHz` build target, the carrier is about `261 kHz` in
+  `8`-bit mode, `130 kHz` in `9`-bit mode, and `65 kHz` in `10`-bit mode.
   Lower carrier frequencies can make high-register sine tones harsher on the
-  jack output.
+  jack output. The build default is `8`-bit, the configuration validated
+  stable with the buzzer at `133 MHz`.
 - The oscillator counter is a `uint32_t` Q16.16 phase accumulator; the high `16`
   bits are the waveform phase and the low `16` bits carry fractional phase.
 - Held notes use target oscillator increments that the audio ISR slews toward,

@@ -74,7 +74,7 @@ Older and related references:
 The current source targets:
 
 - Generic RP2040
-- `250 MHz`
+- `133 MHz` (stock clock; the earlier `250 MHz` overclock froze the flash-executing core on real hardware once the piezo buzzer's PWM output was switching — see the Makefile notes)
 - `16 MB` flash with `8 MB` LittleFS
 - TinyUSB USB stack
 - Generic SPI `/4` boot2
@@ -121,7 +121,7 @@ make
 ```
 
 The `Makefile` builds from `src/HexBoard.ino` using the board options for this project. During the build it stages a generated sketch at `build/build.ino`; do not edit or maintain that generated file.
-The local `250 MHz` build intentionally uses `Generic SPI /4` boot2 to keep the external flash clock stable while giving the synth ISR enough headroom for dense AHDSR and FX-envelope patches.
+The build runs at the stock `133 MHz`. The earlier `250 MHz` overclock (kept in older notes for ISR headroom) proved electrically unstable on real hardware: with the piezo buzzer's PWM output actively switching, core 0 (which executes from flash via XIP) hard-froze at random instructions while the RAM-resident audio core kept running. This was confirmed by A/B testing (muting only the physical PWM output eliminated the freeze; dropping to `133 MHz` with output enabled is stable). The `Generic SPI /4` boot2 selection is retained. If the overclock is ever restored for high-polyphony headroom, it must be re-validated with the buzzer enabled, likely with a core-voltage increase.
 
 To compare onboard synth PWM resolutions, pass `PWM_BITS` at build time:
 

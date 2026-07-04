@@ -6,7 +6,9 @@
     Licensed under the GNU GPL Version 3.
 
     Hardware information:
-      Generic RP2040 running at 250MHz with 16MB of flash
+      Generic RP2040 running at 133MHz with 16MB of flash
+    (stock clock: the 250MHz overclock froze core 0 under
+    piezo PWM switching; see the Makefile and developer guide)
       Board options: 8MB sketch / 8MB FS, Adafruit TinyUSB, Generic SPI /4 boot2
         https://github.com/earlephilhower/arduino-pico
       Additional board manager URL:
@@ -85,7 +87,7 @@ constexpr byte SCLPIN = 17;
 #include "LittleFS.h"  // code to use a portion of the 16MB flash chip space as a file system
 #include "pico/time.h" // Allows me to set delays that don't disable interrupts
 #include "hardware/structs/sio.h" // For fast GPIO read/write
-#include "hardware/watchdog.h" // TEMPORARY: hard-fault capture for freeze diagnostics
+#include "hardware/watchdog.h" // hard-fault capture and reboot-instead-of-hang
 
 enum class EnvelopeCommand : uint8_t;
 enum class SettingKey : uint8_t;
@@ -2148,41 +2150,12 @@ bool debugMessages = true;
     factory layout table and the host-side test suite.
   */
 /*
-    TEMPORARY freeze diagnostic: after a synth voice starts (or the
-    synth engine resets), trace the next couple of main-loop
-    iterations with flushed breadcrumbs so the hanging subsystem can
-    be identified from the last line printed. Remove once the mono
-    freeze regression is resolved.
-  */
-volatile uint8_t traceLoopsRemaining = 0;
-#define LOOP_TRACE(tag) \
-  do { \
-    if (traceLoopsRemaining > 0 && debugMessages) { \
-      Serial.println("L:" tag); \
-      Serial.flush(); \
-    } \
-  } while (0)
-// Liveness counters: loop1 (core 1 main loop) and the audio ISR each
-// tick one; core 0's heartbeat prints both. After a freeze, whichever
-// counter stopped advancing identifies the core/context that died.
-volatile uint32_t core1LoopTicks = 0;
-volatile uint32_t audioIsrTicks = 0;
-// Memory-corruption canaries bracketing the trace counter. If a wild
-// write is spraying this region (suspected from traceLoopsRemaining
-// re-arming itself), the heartbeat will show these change.
-volatile uint32_t canaryBefore = 0xAA55AA55;
-volatile uint32_t canaryAfter = 0x5AA55AA5;
-// Core 1's remaining stack headroom, sampled from loop1(); if this
-// approaches zero (or goes wild) with the buzzer active, the audio
-// ISR is overflowing core 1's stack into neighboring memory.
-volatile int32_t core1FreeStack = -1;
-
-/*
-    TEMPORARY freeze diagnostic: catch hard faults on either core,
-    stash the faulting PC/LR and core number in watchdog scratch
-    registers (which survive reset), and reboot. reportLastFault()
-    prints the stash on the next boot so the exact faulting
-    instruction can be decoded from the ELF with addr2line.
+    Hard faults on either core stash the faulting PC/LR and core
+    number in watchdog scratch registers (which survive reset) and
+    reboot, instead of hanging the instrument. reportLastFault()
+    prints the stash on the next boot (with serial debug available)
+    so the faulting instruction can be decoded from the build ELF
+    with addr2line.
   */
 constexpr uint32_t FAULT_MAGIC = 0xDEADFA11;
 extern "C" void isr_hardfault() {
@@ -3469,7 +3442,6 @@ void setupLEDs() {
   sendToLog("LEDs started...");
 }
 void RAM_FUNC(lightUpLEDs)() {
-  LOOP_TRACE("led:enter");
   if (ledTestMode != LED_TEST_OFF) {
     renderLedTestFrame();
     return;
@@ -3484,15 +3456,11 @@ void RAM_FUNC(lightUpLEDs)() {
         strip.setPixelColor(i, applyNotePixelColor(i));
       }
     }
-    LOOP_TRACE("led:pix");
-    resetVelocityLEDs();
-    LOOP_TRACE("led:vel");
-    resetWheelLEDs();
-    LOOP_TRACE("led:whl");
-    renderMetronomeSideButtonFlash();
+      resetVelocityLEDs();
+      resetWheelLEDs();
+      renderMetronomeSideButtonFlash();
     applyMetronomeBrightnessFlash();
-    LOOP_TRACE("led:metro");
-  }
+    }
   if (keyCaptureOverlayActive()) {
     // dim everything and blink the root-key candidate white (~4 Hz)
     for (byte i = 0; i < LED_COUNT; i++) {
@@ -3507,9 +3475,7 @@ void RAM_FUNC(lightUpLEDs)() {
     }
   }
   applyLedCurrentLimitToFrame();
-  LOOP_TRACE("led:limit");
   strip.show();
-  LOOP_TRACE("led:shown");
 }
 
 // @MIDI
@@ -4555,7 +4521,9 @@ inline void syncAudioDestinationToRuntime() {
 // 10-bit: wrap=1023 (the default compromise: lower quantization noise, but a
 //         much lower PWM carrier)
 //
-// At the project's 250MHz build target with clkdiv=1 and phase-correct PWM:
+// At the project's 133MHz build target with clkdiv=1 and phase-correct PWM,
+// carriers are roughly half the values below (e.g. 8-bit ~= 261kHz). At the
+// former 250MHz target:
 // - 8-bit carrier is about 488kHz
 // - 9-bit carrier is about 244kHz
 // - 10-bit carrier is about 122kHz
@@ -4592,21 +4560,9 @@ inline void syncAudioDestinationToRuntime() {
 constexpr uint16_t PIEZO_OFF_THRESHOLD = (PWM_BITS == 8) ? 1 : ((PWM_BITS == 9) ? 2 : 4);
 constexpr int32_t METRONOME_BEEP_LEVEL = SHAPE_CLAMP / 3;
 
-// TEMPORARY freeze experiment: when set, the piezo code path runs in
-// full (smoothing, scaling, all ISR math) but the actual PWM duty
-// written to the buzzer pin stays 0. If the freeze disappears with
-// this on, the trigger is the physical PWM output on GPIO23, not the
-// code; if it persists, the trigger is in the piezo math path.
-#define PIEZO_OUTPUT_MUTED_FOR_DIAGNOSIS 0
-
 inline void RAM_FUNC(writeAudioOutputLevels)(uint16_t piezoLevel, uint16_t jackLevel) {
   if (audioD & AUDIO_PIEZO) {
-#if PIEZO_OUTPUT_MUTED_FOR_DIAGNOSIS
-    pwm_set_chan_level(PIEZO_SLICE, PIEZO_CHNL, 0);
-    (void)piezoLevel;
-#else
     pwm_set_chan_level(PIEZO_SLICE, PIEZO_CHNL, piezoLevel);
-#endif
   } else {
     pwm_set_chan_level(PIEZO_SLICE, PIEZO_CHNL, 0);
   }
@@ -5807,7 +5763,6 @@ void updateArpeggiatorTiming() {
 void RAM_FUNC(poll)() {
   hw_clear_bits(&timer_hw->intr, 1u << ALARM_NUM);
   timer_hw->alarm[ALARM_NUM] = readClock() + POLL_INTERVAL_IN_MICROSECONDS;
-  audioIsrTicks = audioIsrTicks + 1;  // liveness breadcrumb (TEMPORARY diagnostic)
   // While flash is being written, interrupts are disabled on both cores.
   // When the ISR resumes afterward, output silence to avoid glitch artifacts.
   if (flashWriteInProgress.load(std::memory_order_relaxed)) {
@@ -6338,21 +6293,8 @@ void RAM_FUNC(replaceMonoSynthWith)(byte x) {
     h[arpeggiatingNow].synthCh = 1;
     synthChannelOwners[0].store(static_cast<int16_t>(arpeggiatingNow), std::memory_order_relaxed);
     voiceGenerations[0].store(nextVoiceGeneration.fetch_add(1, std::memory_order_relaxed), std::memory_order_relaxed);
-    if (debugMessages) {
-      Serial.println("mono: attack");
-      Serial.flush();
-    }
     beginEnvelopeAttack(0);
-    if (debugMessages) {
-      Serial.println("mono: freq");
-      Serial.flush();
-    }
     setSynthFreq(h[arpeggiatingNow].frequency, 1, true);
-    if (debugMessages) {
-      Serial.println("mono: voice started");
-      Serial.flush();
-    }
-    traceLoopsRemaining = 3;  // trace the next few loop passes
   } else {
     synthChannelOwners[0].store(NO_SYNTH_OWNER, std::memory_order_relaxed);
     beginEnvelopeRelease(0);
@@ -6360,11 +6302,6 @@ void RAM_FUNC(replaceMonoSynthWith)(byte x) {
 }
 
 void RAM_FUNC(resetSynthFreqs)() {
-  if (debugMessages && playbackMode != SYNTH_OFF) {
-    Serial.println("synth: reset");
-    Serial.flush();
-    traceLoopsRemaining = 3;  // covers the freeze-without-note case
-  }
   while (!synthChQueue.empty()) {
     synthChQueue.pop();
   }
@@ -10662,8 +10599,6 @@ void previewPBSpeed(GEMPreviewCallbackData previewData) {
 // --------------------------------------------------------
 void syncSettingsToRuntime() {
   debugMessages = settingEnabled(SettingKey::Debug);
-  debugMessages = true;         // TEMPORARY: force serial logging on for freeze diagnostics
-  isrProfilingEnabled = true;   // TEMPORARY: measure audio ISR budget (overrun suspicion)
   rotaryInvert = settingEnabled(SettingKey::RotaryInvert);
   autoSave = settingEnabled(SettingKey::AutoSave);
   MPEpitchBendSemis = settingValue(SettingKey::MPEpitchBend);
@@ -11863,7 +11798,7 @@ void setup() {
     }
   }
   setupFileSystem();
-  reportLastFault();  // TEMPORARY: print any hard fault captured before the last reboot
+  reportLastFault();  // report any hard fault captured before the last reboot
   Wire.setSDA(SDAPIN);
   Wire.setSCL(SCLPIN);
   setupPins();
@@ -11882,105 +11817,30 @@ void setup() {
   runBootLedSelfCheck();
 }
 void loop() {        // run on first core
-  LOOP_TRACE("top");
   timeTracker();     // Time tracking functions
-  LOOP_TRACE("envRel");
   processEnvelopeReleases();
-  LOOP_TRACE("retryRel");
   retryPendingReleases();
-  LOOP_TRACE("saver");
   screenSaver();     // Reduces wear-and-tear on OLED panel
-  LOOP_TRACE("hexes");
   readHexes();       // Read and store the digital button states of the scanning matrix
-  LOOP_TRACE("arp");
   arpeggiate();      // arpeggiate if synth mode allows it
-  LOOP_TRACE("metro");
   runMetronome();    // metronome beep/flash modes share the synth tempo
-  LOOP_TRACE("wheels");
   updateWheels();    // deal with the pitch/mod wheel
-  LOOP_TRACE("midiIn");
   processIncomingMIDI();  // respond to external MIDI input
   checkSysExTransferTimeout();  // abort stalled library uploads
-  LOOP_TRACE("anim");
   animateLEDs();     // deal with animations
-  LOOP_TRACE("leds");
   if (!shouldDeferMidiInLedRefresh()) {
     lightUpLEDs();   // refresh LEDs
   }
-  LOOP_TRACE("rotary");
   dealWithRotary();  // deal with menu
-  LOOP_TRACE("modal");
   drawModalScreen(); // full-screen modal editors (name/number entry, key capture)
-  LOOP_TRACE("overlay");
   drawPlayedNotesOverlay(); // shows the notes of keys pressed on the screen
-  LOOP_TRACE("autosave");
   checkAndAutoSave();  // save settings
-  if (traceLoopsRemaining > 0 && debugMessages) {
-    Serial.print("L:end n=");  // n should count down 3,2,1 and stop
-    Serial.println(traceLoopsRemaining);
-    Serial.flush();
-  }
-  if (traceLoopsRemaining > 0) {
-    traceLoopsRemaining--;
-  }
-  // Once-per-second liveness heartbeat
-  // (TEMPORARY diagnostic for the mono freeze regression).
-  if (debugMessages) {
-    static uint32_t lastHeartbeatMs = 0;
-    if (millis() - lastHeartbeatMs >= 1000) {
-      lastHeartbeatMs = millis();
-      Serial.print("hb loop1=");
-      Serial.print(core1LoopTicks);
-      Serial.print(" isr=");
-      Serial.print(audioIsrTicks);
-      Serial.print(" c1=");
-      Serial.print(canaryBefore, HEX);
-      Serial.print(" c2=");
-      Serial.print(canaryAfter, HEX);
-      // sentinel globals: any of these changing unexpectedly = wild write
-      Serial.print(" rdt=");
-      Serial.print(rainbowDegreeTime);
-      Serial.print(" dirty=");
-      Serial.print(settingsDirty ? 1 : 0);
-      Serial.print(" as=");
-      Serial.print(autoSave ? 1 : 0);
-      Serial.print(" trace=");
-      Serial.print(traceLoopsRemaining);
-      Serial.print(" s0=");
-      Serial.print(rp2040.getFreeStack());
-      Serial.print(" s1=");
-      Serial.print(core1FreeStack);
-      Serial.print(" heap=");
-      Serial.print(rp2040.getFreeHeap());
-      // audio ISR budget: with POLL_INTERVAL_IN_MICROSECONDS of 24-ish,
-      // isrMax at or above the interval = overrun (the freeze suspect)
-      {
-        uint32_t count = isrCycleCount;
-        uint32_t avg = count ? (uint32_t)(isrCycleSum / count) : 0;
-        Serial.print(" isrAvg=");
-        Serial.print(avg);
-        Serial.print(" isrMax=");
-        Serial.print(isrCycleMax);
-        Serial.print(" budget=");
-        Serial.println(POLL_INTERVAL_IN_MICROSECONDS);
-        isrCycleMin = UINT32_MAX;
-        isrCycleMax = 0;
-        isrCycleSum = 0;
-        isrCycleCount = 0;
-      }
-      Serial.flush();
-    }
-  }
 }
 void setup1() {  // set up on second core
   setupSynth(PIEZO_PIN, PIEZO_SLICE);
   setupSynth(AJACK_PIN, AJACK_SLICE);
 }
 void loop1() {  // run on second core
-  core1LoopTicks = core1LoopTicks + 1;  // liveness breadcrumb (TEMPORARY diagnostic)
-  if ((core1LoopTicks & 0xFFFF) == 0) {
-    core1FreeStack = rp2040.getFreeStack();  // sampled occasionally; cheap enough
-  }
   if (delegatedControl) {
     processIncomingMIDIDelegated();
   }
