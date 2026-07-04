@@ -92,11 +92,12 @@ The main sections are marked with `// @...` tags in `src/HexBoard.ino`:
 - `@init`: headers, macros, forward declarations
 - `@helpers`: small utility functions
 - `@defaults`: editable runtime defaults
-- `@gralMath`: integer math for Erv Wilson's generalized keyboard ("Gral") model — MOS sizes, hex lattice step vectors, and generator-chain color groups from period/generator/size/offset parameters
 - `@microtonal`: tuning definitions, envelope metadata, custom EDO support
+- `@gralMath`: integer math for Erv Wilson's generalized keyboard ("Gral") model — MOS sizes, hex lattice step vectors, and generator-chain color groups from period/generator/size/offset parameters
 - `@layout`: isomorphic layout definitions
 - `@scales`: scale definitions
 - `@palettes`: color and palette logic
+- `@musicalState`: parametric runtime state for the Layout Creator model — `tuningState` (cents table), `layoutState` (lattice vectors + optional Gral params), `colorState` (per-degree RGB + Gral groups), `scaleState` (degree bitmask), `performState` (root hex, root frequency, transpose), and factory tuning descriptors
 - `@presets`: preset object model
 - `@diagnostics` and `@timing`: logging and timing helpers
 - `@gridSystem`: button matrix, command buttons, wheel abstractions

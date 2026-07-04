@@ -1568,6 +1568,318 @@ paletteDef palette[] = {
     { 1, 4, 2, 5, 3, 6, 1, 4, 1, 4, 2, 5, 3, 6, 1, 4, 2, 5, 3, 6 } },
 };
 
+// @musicalState
+/*
+    Parametric musical state for the Layout Creator model.
+
+    Instead of pointing at factory preset arrays by index, the
+    running state is fully described by five objects:
+      tuningState  - the active tuning as a cents-above-root table
+                     (equal temperaments are just a filled table)
+      layoutState  - the two hex lattice vectors, optionally derived
+                     from a Gral parameterization
+      colorState   - one RGB color per scale degree, hand-edited or
+                     generated from an independent Gral context
+      scaleState   - a bitmask of in-scale degrees
+      performState - the root hex button, its frequency, and the
+                     transpose amount
+    Factory presets remain available as compact descriptors that are
+    expanded into these objects on selection.
+  */
+
+/*
+    A Gral parameterization (see @gralMath). Layout, color, and
+    scale each carry their own copy so they can deviate from one
+    another (e.g. a Bosanquet layout colored as Porcupine).
+  */
+struct GralParams {
+  int16_t period = 12;
+  int16_t generator = 7;
+  int16_t size = 7;
+  int16_t offset = 1;
+  bool lockToTuning = true;  // keep period equal to the tuning's size
+  bool valid = false;        // true once a Gral context has been applied
+};
+
+/*
+    The active tuning. Pitch of scale degree d (0-based) is
+    centsAbove[d] cents above the root; centsAbove[degrees] is the
+    period. Only this one table lives in RAM; factory tunings are
+    regenerated from descriptors on demand.
+  */
+class TuningState {
+public:
+  std::string name = "12 EDO (Normal)";  // limit is 17 characters for GEM menu
+  uint16_t degrees = 12;
+  float periodCents = 1200.0;
+  bool isEqual = true;      // equal-step shortcut for pitch math and UI
+  float etStepCents = 100.0;
+  float centsAbove[MAX_SCALE_DIVISIONS + 1];
+
+  TuningState() {
+    setEqualStep("12 EDO (Normal)", 12, 100.0);
+  }
+  void setEqualStep(const std::string& givenName, uint16_t divisions, float stepCents) {
+    if (divisions < 1) divisions = 1;
+    if (divisions > MAX_SCALE_DIVISIONS) divisions = MAX_SCALE_DIVISIONS;
+    name = givenName;
+    degrees = divisions;
+    etStepCents = stepCents;
+    isEqual = true;
+    for (uint16_t d = 0; d <= divisions; d++) {
+      centsAbove[d] = stepCents * d;
+    }
+    periodCents = centsAbove[divisions];
+  }
+  void setEqualPeriod(const std::string& givenName, uint16_t divisions, float givenPeriodCents) {
+    if (divisions < 1) divisions = 1;
+    setEqualStep(givenName, divisions, givenPeriodCents / divisions);
+  }
+  // table[i] = cents of degree i+1 above the root; table[count-1] = period.
+  bool setTable(const std::string& givenName, uint16_t count, const float* table) {
+    if (count < 1 || count > MAX_SCALE_DIVISIONS) return false;
+    float prev = 0.0;
+    for (uint16_t i = 0; i < count; i++) {
+      if (table[i] <= prev) return false;  // must be positive and strictly increasing
+      prev = table[i];
+    }
+    name = givenName;
+    degrees = count;
+    centsAbove[0] = 0.0;
+    for (uint16_t i = 0; i < count; i++) {
+      centsAbove[i + 1] = table[i];
+    }
+    periodCents = table[count - 1];
+    isEqual = false;
+    etStepCents = periodCents / count;  // still useful as an average for UI hints
+    return true;
+  }
+  // cents above the root for any signed step count (period wraps included)
+  float centsOfSteps(int steps) const {
+    int span = degrees;
+    int wraps = steps / span;
+    int degree = steps % span;
+    if (degree < 0) {
+      degree += span;
+      wraps--;
+    }
+    return wraps * periodCents + centsAbove[degree];
+  }
+  uint8_t degreeOfSteps(int steps) const {
+    return static_cast<uint8_t>(positiveMod(steps, degrees));
+  }
+};
+TuningState tuningState;
+
+/*
+    Compact descriptors for the factory tunings (all equal-step).
+    Expanded into tuningState via loadFactoryTuning(). Order must
+    match the TUNING_* indices.
+  */
+struct factoryTuningDef {
+  const char* name;
+  uint8_t divisions;
+  float stepCents;
+};
+const factoryTuningDef factoryTunings[TUNINGCOUNT] = {
+  { "12 EDO (Normal)", 12, 100.000 },
+  { "12 TET 34 ZPI", 12, 99.8071807833375 },
+  { "17 EDO", 17, 1200.0 / 17.0 },
+  { "19 EDO", 19, 1200.0 / 19.0 },
+  { "22 EDO", 22, 1200.0 / 22.0 },
+  { "24 EDO", 24, 1200.0 / 24.0 },
+  { "31 EDO", 31, 1200.0 / 31.0 },
+  { "31 TET 127 ZPI", 31, 1200.0 / 30.9783816349790 },
+  { "41 EDO", 41, 1200.0 / 41.0 },
+  { "43 EDO", 43, 1200.0 / 43.0 },
+  { "46 EDO", 46, 1200.0 / 46.0 },
+  { "53 EDO", 53, 1200.0 / 53.0 },
+  { "58 EDO", 58, 1200.0 / 58.0 },
+  { "58 EDO 289 ZPI", 58, 1200.0 / 58.0667185533159 },
+  { "72 EDO", 72, 1200.0 / 72.0 },
+  { "72 EDO 380 ZPI", 72, 1200.0 / 71.9506065993786 },
+  { "80 EDO", 80, 1200.0 / 80.0 },
+  { "87 EDO", 87, 1200.0 / 87.0 },
+  { "Bohlen-Pierce", 13, (float)((1200.0 * (log(3.0) / log(2.0))) / 13.0) },
+  { "Carlos Alpha", 9, 77.964990 },
+  { "Carlos Beta", 11, 63.832933 },
+  { "Carlos Gamma", 20, 35.0985422804 },
+};
+void loadFactoryTuning(byte index) {
+  if (index >= TUNINGCOUNT) index = TUNING_12EDO;
+  tuningState.setEqualStep(factoryTunings[index].name, factoryTunings[index].divisions,
+                           factoryTunings[index].stepCents);
+}
+
+/*
+    The active layout: two lattice vectors, in scale steps, plus the
+    Gral parameters they came from (if any).
+  */
+class LayoutState {
+public:
+  std::string name = "Wicki-Hayden";  // limit is 17 characters for GEM menu
+  bool isPortrait = true;
+  int16_t acrossSteps = 2;
+  int16_t dnLeftSteps = -7;
+  GralParams gral;
+
+  void setSteps(const std::string& givenName, int16_t across, int16_t dnLeft, bool portrait) {
+    name = givenName;
+    acrossSteps = across;
+    dnLeftSteps = dnLeft;
+    isPortrait = portrait;
+    gral.valid = false;
+  }
+  bool setFromGral(const GralParams& params) {
+    gral::Vectors v;
+    if (!gral::vectorsForSize(params.period, params.generator, params.size, v)) return false;
+    name = "Gral " + std::to_string(params.period) + "/" + std::to_string(params.generator);
+    acrossSteps = v.acrossSteps;
+    dnLeftSteps = v.dnLeftSteps;
+    isPortrait = false;
+    gral = params;
+    gral.valid = true;
+    return true;
+  }
+};
+LayoutState layoutState;
+
+// Packed 0xRRGGBB colors for the degree table and Gral groups.
+constexpr uint8_t MAX_COLOR_GROUPS = 16;
+constexpr uint32_t DEFAULT_GROUP_RGB[MAX_COLOR_GROUPS] = {
+  0xFFFFFF,  // group 0: nominal ("white keys")
+  0x4040FF, 0xFF4040, 0x40FF40, 0xFF40FF, 0x40FFFF, 0xFFFF40, 0xFF8000,
+  0x8040FF, 0x00FF80, 0xFF0080, 0x80FF00, 0x0080FF, 0xFF8080, 0x8080FF, 0x808080
+};
+
+/*
+    The active color table: one RGB value per scale degree. Fillers
+    write the whole table; the LED path only reads rgbOfDegree[].
+    The Gral context here is independent of the layout's.
+  */
+class ColorState {
+public:
+  uint32_t rgbOfDegree[MAX_SCALE_DIVISIONS];
+  GralParams gral;
+  uint8_t groupCount = 0;
+  uint8_t groupOfDegree[MAX_SCALE_DIVISIONS];
+  uint8_t groupSizes[MAX_COLOR_GROUPS];
+  uint32_t groupRgb[MAX_COLOR_GROUPS];
+
+  ColorState() {
+    for (int i = 0; i < MAX_COLOR_GROUPS; i++) groupRgb[i] = DEFAULT_GROUP_RGB[i];
+    for (int i = 0; i < MAX_SCALE_DIVISIONS; i++) {
+      rgbOfDegree[i] = 0xFFFFFF;
+      groupOfDegree[i] = 0;
+    }
+  }
+  void setDegree(uint8_t degree, uint32_t rgb) {
+    if (degree < MAX_SCALE_DIVISIONS) rgbOfDegree[degree] = rgb;
+  }
+  // Split the generator chain into groups and paint each group's color
+  // across its degrees. Returns false (table untouched) when the
+  // generator is not coprime with the period.
+  bool fillFromGral(const GralParams& params, uint16_t tuningDegrees) {
+    uint8_t grp[MAX_SCALE_DIVISIONS];
+    uint8_t sizes[MAX_COLOR_GROUPS];
+    uint8_t n = gral::degreeGroups(params.period, params.generator, params.size, params.offset,
+                                   grp, sizes, MAX_COLOR_GROUPS);
+    if (n == 0) return false;
+    gral = params;
+    gral.valid = true;
+    groupCount = n;
+    for (uint8_t i = 0; i < n; i++) groupSizes[i] = sizes[i];
+    // when the color period differs from the tuning size, wrap around it
+    for (uint16_t d = 0; d < tuningDegrees && d < MAX_SCALE_DIVISIONS; d++) {
+      groupOfDegree[d] = grp[d % params.period];
+      rgbOfDegree[d] = groupRgb[groupOfDegree[d]];
+    }
+    return true;
+  }
+  void setGroupColor(uint8_t group, uint32_t rgb, uint16_t tuningDegrees) {
+    if (group >= groupCount) return;
+    groupRgb[group] = rgb;
+    for (uint16_t d = 0; d < tuningDegrees && d < MAX_SCALE_DIVISIONS; d++) {
+      if (groupOfDegree[d] == group) rgbOfDegree[d] = rgb;
+    }
+  }
+};
+ColorState colorState;
+
+/*
+    The active scale: a bitmask over the tuning's degrees. "No scale"
+    is the mask with every degree set.
+  */
+class ScaleState {
+public:
+  std::string name = "None";  // limit is 17 characters for GEM menu
+  uint32_t mask[3] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF };
+  GralParams gral;
+
+  bool contains(uint8_t degree) const {
+    if (degree >= MAX_SCALE_DIVISIONS) return false;
+    return mask[degree >> 5] & (1u << (degree & 31));
+  }
+  void setAll() {
+    mask[0] = mask[1] = mask[2] = 0xFFFFFFFF;
+    name = "None";
+    gral.valid = false;
+  }
+  void set(uint8_t degree, bool on) {
+    if (degree >= MAX_SCALE_DIVISIONS) return;
+    if (on) {
+      mask[degree >> 5] |= (1u << (degree & 31));
+    } else {
+      mask[degree >> 5] &= ~(1u << (degree & 31));
+    }
+  }
+  // pattern = successive step counts summing to the tuning size
+  // (the factory scaleDef format)
+  void setFromPattern(const std::string& givenName, const byte* pattern, uint16_t tuningDegrees) {
+    mask[0] = mask[1] = mask[2] = 0;
+    name = givenName;
+    gral.valid = false;
+    uint16_t degree = 0;
+    uint16_t i = 0;
+    while (degree < tuningDegrees) {
+      set(static_cast<uint8_t>(degree), true);
+      if (pattern[i] == 0) break;  // malformed pattern; stop rather than loop
+      degree += pattern[i];
+      i++;
+    }
+  }
+  // in-scale = group 0 (the nominal scale) of a Gral context
+  bool setFromGral(const GralParams& params, uint16_t tuningDegrees) {
+    uint8_t grp[MAX_SCALE_DIVISIONS];
+    uint8_t sizes[MAX_COLOR_GROUPS];
+    uint8_t n = gral::degreeGroups(params.period, params.generator, params.size, params.offset,
+                                   grp, sizes, MAX_COLOR_GROUPS);
+    if (n == 0) return false;
+    mask[0] = mask[1] = mask[2] = 0;
+    name = "Gral " + std::to_string(params.generator) + "x" + std::to_string(params.size);
+    gral = params;
+    gral.valid = true;
+    for (uint16_t d = 0; d < tuningDegrees && d < MAX_SCALE_DIVISIONS; d++) {
+      if (grp[d % params.period] == 0) set(static_cast<uint8_t>(d), true);
+    }
+    return true;
+  }
+};
+ScaleState scaleState;
+
+/*
+    Where the layout is anchored: which physical hex button is the
+    root (scale degree 0), what its pitch is, and the transpose in
+    scale steps. The defaults reproduce the legacy board exactly
+    (button 64 = Wicki-Hayden middle C, key of C, A4 = 440).
+  */
+struct PerformState {
+  uint8_t rootHex = 64;
+  float rootFrequencyHz = 261.6255653;  // middle C
+  int16_t transposeSteps = 0;
+};
+PerformState performState;
+
 // @presets
 /*
     This section of the code defines

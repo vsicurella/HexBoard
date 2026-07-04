@@ -44,11 +44,12 @@ The current source uses these section tags and blocks:
 | `@init` | includes, platform macros, forward declarations |
 | `@helpers` | utility helpers such as positive modulo and MIDI mapping helpers |
 | `@defaults` | runtime defaults and option constants |
-| `@gralMath` | `namespace gral`: integer-only MOS/generalized-keyboard math (continued-fraction convergents, lattice step vectors, generator-chain degree groups); self-test in `gralSelfTest()` under `@diagnostics` |
 | `@microtonal` | tuning definitions, waveform metadata, custom EDO support |
+| `@gralMath` | `namespace gral`: integer-only MOS/generalized-keyboard math (continued-fraction convergents, lattice step vectors, generator-chain degree groups); self-test in `gralSelfTest()` under `@diagnostics` |
 | `@layout` | isomorphic layout definitions |
 | `@scales` | scale definitions |
 | `@palettes` | palette constants and color conversion helpers |
+| `@musicalState` | parametric state objects: `TuningState` (cents-above-root table, ET fillers, `setTable` validation), `LayoutState` (vectors + `setFromGral`), `ColorState` (per-degree RGB, Gral group fillers), `ScaleState` (bitmask, pattern/Gral fillers), `PerformState` (rootHex, rootFrequencyHz, transposeSteps), `factoryTunings[]` descriptors |
 | `@presets` | `presetDef`, tuning/layout/scale accessors, current preset |
 | `@diagnostics` | debug logging and ISR profiling |
 | `@timing` | microsecond clock reads and loop timing |
