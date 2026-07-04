@@ -2166,6 +2166,11 @@ volatile uint8_t traceLoopsRemaining = 0;
 // counter stopped advancing identifies the core/context that died.
 volatile uint32_t core1LoopTicks = 0;
 volatile uint32_t audioIsrTicks = 0;
+// Memory-corruption canaries bracketing the trace counter. If a wild
+// write is spraying this region (suspected from traceLoopsRemaining
+// re-arming itself), the heartbeat will show these change.
+volatile uint32_t canaryBefore = 0xAA55AA55;
+volatile uint32_t canaryAfter = 0x5AA55AA5;
 
 void gralSelfTest() {
   if (!debugMessages) return;
@@ -3426,6 +3431,7 @@ void setupLEDs() {
   sendToLog("LEDs started...");
 }
 void RAM_FUNC(lightUpLEDs)() {
+  LOOP_TRACE("led:enter");
   if (ledTestMode != LED_TEST_OFF) {
     renderLedTestFrame();
     return;
@@ -3440,10 +3446,14 @@ void RAM_FUNC(lightUpLEDs)() {
         strip.setPixelColor(i, applyNotePixelColor(i));
       }
     }
+    LOOP_TRACE("led:pix");
     resetVelocityLEDs();
+    LOOP_TRACE("led:vel");
     resetWheelLEDs();
+    LOOP_TRACE("led:whl");
     renderMetronomeSideButtonFlash();
     applyMetronomeBrightnessFlash();
+    LOOP_TRACE("led:metro");
   }
   if (keyCaptureOverlayActive()) {
     // dim everything and blink the root-key candidate white (~4 Hz)
@@ -3459,7 +3469,9 @@ void RAM_FUNC(lightUpLEDs)() {
     }
   }
   applyLedCurrentLimitToFrame();
+  LOOP_TRACE("led:limit");
   strip.show();
+  LOOP_TRACE("led:shown");
 }
 
 // @MIDI
@@ -11850,7 +11862,11 @@ void loop() {        // run on first core
   drawPlayedNotesOverlay(); // shows the notes of keys pressed on the screen
   LOOP_TRACE("autosave");
   checkAndAutoSave();  // save settings
-  LOOP_TRACE("end");
+  if (traceLoopsRemaining > 0 && debugMessages) {
+    Serial.print("L:end n=");  // n should count down 3,2,1 and stop
+    Serial.println(traceLoopsRemaining);
+    Serial.flush();
+  }
   if (traceLoopsRemaining > 0) {
     traceLoopsRemaining--;
   }
@@ -11863,7 +11879,11 @@ void loop() {        // run on first core
       Serial.print("hb loop1=");
       Serial.print(core1LoopTicks);
       Serial.print(" isr=");
-      Serial.println(audioIsrTicks);
+      Serial.print(audioIsrTicks);
+      Serial.print(" c1=");
+      Serial.print(canaryBefore, HEX);
+      Serial.print(" c2=");
+      Serial.println(canaryAfter, HEX);
       Serial.flush();
     }
   }
