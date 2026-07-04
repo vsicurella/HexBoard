@@ -97,7 +97,7 @@ Everything that defines the mapping of the board lives here: the tuning, the lay
 
 Shows the current tuning name at the top, then:
 
-- `Create...` opens the equal-temperament builder: pick the period as a ratio (`Numer`/`Denom`, e.g. `2/1` or `3/1`) or in cents, set the number of `Notes`, and confirm. A read-only line shows the period's cents equivalence. After confirming you name the tuning with the character editor and it is saved to your tuning library.
+- `Create` opens the equal-temperament builder, a normal settings page: a `Mode` selector chooses whether the period is entered as a ratio (`Numer`/`Denom` spinners, e.g. `2/1` or `3/1`) or in cents (`Cents` plus a `+0.01 c` fine spinner); set the number of `Notes`, check the read-only cents-equivalence line, and pick `Create...`. You then name the tuning with the character editor and it is saved to your tuning library.
 - The factory tuning list (12 EDO through Carlos Gamma).
 - The `Dynamic JI` / `JI BPM Sync` / `Beat BPM` / `BPM Mult.` controls.
 - Your named user tunings, including tunings uploaded from a computer: `tools/hexboard_tuning.py` converts Scala `.scl` files (up to `87` notes) and sends them over MIDI SysEx (see the delegated-control reference).
@@ -123,7 +123,7 @@ Changing layout remaps button pitches. The screen orientation may also change to
 #### Root Key and Root Frequency
 
 - `Root Key` picks which physical button is the first scale degree. Press the key you want on the board (it blinks white while everything else dims), or turn the knob; click to confirm, or press a side command button to cancel.
-- `Root Freq` sets the root key's pitch in Hz (default `261.63`, middle C).
+- `Root Freq` opens a settings page with `Hz` and `+0.01 Hz` spinners that retune the board live (default `261.63`, middle C).
 
 ### Scales
 

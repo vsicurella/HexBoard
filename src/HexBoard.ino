@@ -98,7 +98,6 @@ struct ColorRec;
 struct ScaleRec;
 struct ProfileRecord;
 enum class LibType : uint8_t;
-struct ModalField;
 
 // Software-detected hardware revision.
 constexpr byte HARDWARE_UNKNOWN = 0;
@@ -8569,24 +8568,12 @@ void onToggleDisplayPlayedNotes() {
   */
 enum class ModalKind : uint8_t { None,
                                  NameEditor,
-                                 FormEntry,
                                  KeyCapture };
 ModalKind activeModal = ModalKind::None;
 bool modalDirty = false;
 constexpr byte MODAL_UP = 0;
 constexpr byte MODAL_DOWN = 1;
 constexpr byte MODAL_OK = 2;
-
-// Turn-speed acceleration for numeric fields: fast spinning steps
-// x10 / x100 so a plain rotary can cover wide ranges.
-uint64_t modalLastTurnTime = 0;
-int32_t spinAccel() {
-  uint64_t dt = runTime - modalLastTurnTime;
-  modalLastTurnTime = runTime;
-  if (dt < 80000) return 100;
-  if (dt < 250000) return 10;
-  return 1;
-}
 
 void modalClose();  // defined after the editors
 
@@ -8675,204 +8662,65 @@ void nameEditorHandleKey(byte key) {
   modalDirty = true;
 }
 
+/*
+    Modal screens draw in GEM's visual language so they read as part
+    of the menu system: title bar in the small GEM font at (5,0),
+    content in the GEM item font on MENU_ITEM_HEIGHT rows, selection
+    shown as the same XOR boxes GEM uses for its pointer (full-width
+    row) and edit cursor (one character cell).
+  */
+void drawModalTitleBar(const char* title) {
+  u8g2.setFontPosTop();
+  u8g2.setFont(u8g2_font_tom_thumb_4x6_tr);  // GEM_FONT_SMALL
+  u8g2.setCursor(5, 0);
+  u8g2.print(title);
+  u8g2.setFont(u8g2_font_6x12_tr);  // GEM_FONT_BIG
+}
+int modalRowY(byte row) {  // top of a GEM-style item row
+  return MENU_PAGE_SCREEN_TOP_OFFSET + row * MENU_ITEM_HEIGHT;
+}
+void drawModalRowPointer(byte row) {  // GEM's full-width XOR row box
+  u8g2.setDrawColor(2);
+  u8g2.drawBox(0, modalRowY(row) - 1, u8g2.getDisplayWidth() - 2, MENU_ITEM_HEIGHT + 1);
+  u8g2.setDrawColor(1);
+}
+void drawModalCellCursor(int x, int y) {  // GEM's one-character XOR edit cursor
+  u8g2.setDrawColor(2);
+  u8g2.drawBox(x - 1, y - 1, 7, MENU_ITEM_HEIGHT + 1);
+  u8g2.setDrawColor(1);
+}
+
 void drawNameEditor() {
   u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_6x13_tf);
-  u8g2.drawStr(2, 12, nameTitle);
-  // character cells: 14 cells x 8 px starting at x=8
-  const int cellW = 8;
-  const int baseX = 8;
-  const int baseY = 60;
-  u8g2.setFont(u8g2_font_7x13B_tf);
+  drawModalTitleBar(nameTitle);
+  // character cells on one item row, GEM character pitch (6 px)
+  const int cellW = 6;
+  const int baseX = 5;
+  const int cellRow = 2;
+  const int cellY = modalRowY(cellRow) + 1;
   for (byte i = 0; i < NAME_MAX; i++) {
     int x = baseX + i * cellW;
     char cell[2] = { nameBuf[i], '\0' };
-    bool isActive = (i == nameCursor) && nameEditingChar;
-    bool isCursor = (i == nameCursor) && !nameEditingChar;
-    if (isActive) {  // inverted box for wheel mode
-      u8g2.drawBox(x - 1, baseY - 11, cellW, 14);
-      u8g2.setDrawColor(0);
-      u8g2.drawStr(x, baseY, cell);
-      u8g2.setDrawColor(1);
-    } else {
-      u8g2.drawStr(x, baseY, cell);
-      if (isCursor) u8g2.drawHLine(x - 1, baseY + 3, cellW);
-    }
-  }
-  // OK / CANCEL row
-  u8g2.setFont(u8g2_font_6x13_tf);
-  bool okSel = (nameCursor == NAME_MAX);
-  bool cancelSel = (nameCursor == NAME_MAX + 1);
-  if (okSel) {
-    u8g2.drawBox(14, 88, 36, 15);
-    u8g2.setDrawColor(0);
-  }
-  u8g2.drawStr(22, 100, "OK");
-  u8g2.setDrawColor(1);
-  if (cancelSel) {
-    u8g2.drawBox(62, 88, 52, 15);
-    u8g2.setDrawColor(0);
-  }
-  u8g2.drawStr(66, 100, "CANCEL");
-  u8g2.setDrawColor(1);
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(2, 118, nameEditingChar ? "turn=char, click=set" : "turn=move, click=edit");
-  u8g2.sendBuffer();
-}
-
-/*
-    Form entry: a small stack of labeled rows (integers, two-decimal
-    fixed-point values, toggles, read-only text) with implicit
-    [OK] / [CANCEL] slots at the end. Used for the tuning period
-    (ratio or cents), divisions, and root frequency screens.
-  */
-constexpr byte FORM_MAX_FIELDS = 6;
-constexpr byte FORM_TYPE_INT = 0;
-constexpr byte FORM_TYPE_FIXED2 = 1;  // value stored in hundredths
-constexpr byte FORM_TYPE_TOGGLE = 2;  // value indexes toggleLabels
-constexpr byte FORM_TYPE_READONLY = 3;
-
-struct ModalField {
-  const char* label;
-  byte type;
-  int32_t value;
-  int32_t minValue;
-  int32_t maxValue;
-  const char* const* toggleLabels;  // for FORM_TYPE_TOGGLE
-  bool hidden;
-};
-ModalField formFields[FORM_MAX_FIELDS];
-byte formFieldCount = 0;
-byte formCursor = 0;  // rows, then [OK], then [CANCEL]
-bool formEditing = false;
-char formTitle[22];
-void (*formOnDone)(bool accepted) = nullptr;
-void (*formOnChange)() = nullptr;  // e.g. recompute a readonly equivalence row
-
-void openFormEntry(const char* title, byte fieldCount, void (*onChange)(), void (*onDone)(bool)) {
-  snprintf(formTitle, sizeof(formTitle), "%s", title);
-  formFieldCount = (fieldCount > FORM_MAX_FIELDS) ? FORM_MAX_FIELDS : fieldCount;
-  formCursor = 0;
-  formEditing = false;
-  formOnChange = onChange;
-  formOnDone = onDone;
-  modalLastTurnTime = 0;
-  activeModal = ModalKind::FormEntry;
-  if (formOnChange != nullptr) formOnChange();
-  modalDirty = true;
-}
-
-byte formVisibleSlots() {  // visible rows + OK + CANCEL
-  byte n = 0;
-  for (byte i = 0; i < formFieldCount; i++) {
-    if (!formFields[i].hidden) n++;
-  }
-  return n + 2;
-}
-int8_t formFieldAtSlot(byte slot) {  // -1 = OK, -2 = CANCEL
-  byte n = 0;
-  for (byte i = 0; i < formFieldCount; i++) {
-    if (formFields[i].hidden) continue;
-    if (n == slot) return i;
-    n++;
-  }
-  return (slot == n) ? -1 : -2;
-}
-
-void formHandleKey(byte key) {
-  int8_t field = formFieldAtSlot(formCursor);
-  if (formEditing && field >= 0) {
-    ModalField& f = formFields[field];
-    if (key == MODAL_OK) {
-      formEditing = false;
-    } else {
-      int32_t step = (f.type == FORM_TYPE_TOGGLE) ? 1 : spinAccel();
-      if (key == MODAL_DOWN) step = -step;
-      if (f.type == FORM_TYPE_TOGGLE) {
-        int32_t range = f.maxValue - f.minValue + 1;
-        f.value = f.minValue + ((f.value - f.minValue + range + step) % range);
+    u8g2.drawStr(x, cellY, cell);
+    if (i == nameCursor) {
+      if (nameEditingChar) {
+        drawModalCellCursor(x, cellY);  // wheel mode: GEM edit cursor
       } else {
-        f.value += step;
-        if (f.value < f.minValue) f.value = f.minValue;
-        if (f.value > f.maxValue) f.value = f.maxValue;
+        u8g2.drawHLine(x, cellY + MENU_ITEM_HEIGHT - 1, cellW);  // passive underline
       }
-      if (formOnChange != nullptr) formOnChange();
-    }
-  } else {
-    if (key == MODAL_OK) {
-      if (field >= 0 && formFields[field].type != FORM_TYPE_READONLY) {
-        formEditing = true;
-        modalLastTurnTime = 0;
-      } else if (field < 0) {
-        bool accepted = (field == -1);
-        void (*cb)(bool) = formOnDone;
-        modalClose();
-        if (cb != nullptr) cb(accepted);
-        return;
-      }
-    } else {
-      byte slots = formVisibleSlots();
-      int step = (key == MODAL_UP) ? 1 : -1;
-      formCursor = (byte)((formCursor + slots + step) % slots);
     }
   }
-  modalDirty = true;
-}
-
-void formatFormValue(const ModalField& f, char* out, size_t len) {
-  switch (f.type) {
-    case FORM_TYPE_FIXED2:
-      snprintf(out, len, "%ld.%02ld", (long)(f.value / 100), (long)(labs(f.value) % 100));
-      break;
-    case FORM_TYPE_TOGGLE:
-      snprintf(out, len, "%s", f.toggleLabels[f.value - f.minValue]);
-      break;
-    default:
-      snprintf(out, len, "%ld", (long)f.value);
-      break;
-  }
-}
-
-void drawFormEntry() {
-  u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_6x13_tf);
-  u8g2.drawStr(2, 12, formTitle);
-  byte row = 0;
-  for (byte i = 0; i < formFieldCount; i++) {
-    if (formFields[i].hidden) continue;
-    int y = 28 + row * 14;
-    bool selected = (formFieldAtSlot(formCursor) == (int8_t)i);
-    char valText[16];
-    formatFormValue(formFields[i], valText, sizeof(valText));
-    u8g2.drawStr(8, y, formFields[i].label);
-    int valX = 76;
-    if (selected && formEditing) {
-      int w = u8g2.getStrWidth(valText);
-      u8g2.drawBox(valX - 2, y - 11, w + 4, 14);
-      u8g2.setDrawColor(0);
-      u8g2.drawStr(valX, y, valText);
-      u8g2.setDrawColor(1);
-    } else {
-      u8g2.drawStr(valX, y, valText);
-      if (selected) u8g2.drawStr(0, y, ">");
-    }
-    row++;
-  }
-  int8_t sel = formFieldAtSlot(formCursor);
-  bool okSel = (sel == -1);
-  bool cancelSel = (sel == -2);
-  if (okSel) {
-    u8g2.drawBox(14, 104, 36, 15);
-    u8g2.setDrawColor(0);
-  }
-  u8g2.drawStr(22, 116, "OK");
-  u8g2.setDrawColor(1);
-  if (cancelSel) {
-    u8g2.drawBox(62, 104, 52, 15);
-    u8g2.setDrawColor(0);
-  }
-  u8g2.drawStr(66, 116, "CANCEL");
-  u8g2.setDrawColor(1);
+  // OK / CANCEL as GEM-style item rows
+  const byte okRow = 5;
+  const byte cancelRow = 6;
+  u8g2.drawStr(5, modalRowY(okRow) + 1, "OK");
+  u8g2.drawStr(5, modalRowY(cancelRow) + 1, "CANCEL");
+  if (nameCursor == NAME_MAX) drawModalRowPointer(okRow);
+  if (nameCursor == NAME_MAX + 1) drawModalRowPointer(cancelRow);
+  // hint line in the small GEM font
+  u8g2.setFont(u8g2_font_tom_thumb_4x6_tr);
+  u8g2.drawStr(5, 121, nameEditingChar ? "turn: character  click: set" : "turn: move  click: edit");
+  u8g2.setFontPosBaseline();  // restore the default for non-menu drawing
   u8g2.sendBuffer();
 }
 
@@ -8929,16 +8777,24 @@ void keyCaptureHandleKey(byte key) {
 
 void drawKeyCapture() {
   u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_6x13_tf);
-  u8g2.drawStr(2, 12, "Set Root Key");
-  char line[24];
-  snprintf(line, sizeof(line), "Hex # %d", (int)keyCaptureCandidate);
-  u8g2.setFont(u8g2_font_logisoso16_tf);
-  u8g2.drawStr(8, 48, line);
-  u8g2.setFont(u8g2_font_6x13_tf);
-  u8g2.drawStr(2, 76, "Press a key, or");
-  u8g2.drawStr(2, 90, "turn knob. Click=OK");
-  u8g2.drawStr(2, 104, "Side button=cancel");
+  drawModalTitleBar("Set Root Key");
+  // one GEM-style item row: label left, value in the values column,
+  // with GEM's edit-mode XOR box over the value being adjusted
+  const byte hexRow = 1;
+  int y = modalRowY(hexRow) + 1;
+  char value[8];
+  snprintf(value, sizeof(value), "%d", (int)keyCaptureCandidate);
+  u8g2.drawStr(5, y, "Root Key");
+  u8g2.drawStr(MENU_VALUES_LEFT_OFFSET, y, value);
+  u8g2.setDrawColor(2);
+  u8g2.drawBox(MENU_VALUES_LEFT_OFFSET - 1, modalRowY(hexRow) - 1,
+               u8g2.getDisplayWidth() - MENU_VALUES_LEFT_OFFSET - 1, MENU_ITEM_HEIGHT + 1);
+  u8g2.setDrawColor(1);
+  u8g2.drawStr(5, modalRowY(3) + 1, "Press a key, or");
+  u8g2.drawStr(5, modalRowY(4) + 1, "turn the knob.");
+  u8g2.setFont(u8g2_font_tom_thumb_4x6_tr);
+  u8g2.drawStr(5, 121, "click: OK  side button: cancel");
+  u8g2.setFontPosBaseline();  // restore the default for non-menu drawing
   u8g2.sendBuffer();
 }
 
@@ -8946,7 +8802,6 @@ void drawKeyCapture() {
 void modalHandleKey(byte key) {
   switch (activeModal) {
     case ModalKind::NameEditor: nameEditorHandleKey(key); break;
-    case ModalKind::FormEntry: formHandleKey(key); break;
     case ModalKind::KeyCapture: keyCaptureHandleKey(key); break;
     default: break;
   }
@@ -8959,7 +8814,6 @@ void drawModalScreen() {
   modalDirty = false;
   switch (activeModal) {
     case ModalKind::NameEditor: drawNameEditor(); break;
-    case ModalKind::FormEntry: drawFormEntry(); break;
     case ModalKind::KeyCapture: drawKeyCapture(); break;
     default: break;
   }
@@ -9107,6 +8961,9 @@ GEMPage menuPageLayoutCreator("Layout Creator", menuPageMain);
 GEMItem menuGotoLayoutCreator("Layout Creator", menuPageLayoutCreator);
 GEMPage menuPageTuning("Tuning", menuPageLayoutCreator);
 GEMItem menuGotoTuning("Tuning", menuPageTuning);
+GEMPage menuPageTuningCreate("Create Tuning", menuPageTuning);
+GEMItem menuGotoTuningCreate("Create", menuPageTuningCreate);
+GEMPage menuPageRootFreq("Root Frequency", menuPageLayoutCreator);
 GEMPage menuPageLayout("Layout", menuPageLayoutCreator);
 GEMItem menuGotoLayout("Layout", menuPageLayout);
 GEMPage menuPageLayoutSteps("Steps", menuPageLayout);
@@ -10970,6 +10827,7 @@ void refreshLayoutCreatorLabels() {
   snprintf(lcRootKeyLabel, sizeof(lcRootKeyLabel), "Root Key: %u", performState.rootHex);
   long hz100 = lroundf(performState.rootFrequencyHz * 100.0f);
   snprintf(lcRootFreqLabel, sizeof(lcRootFreqLabel), "Root: %ld.%02ld Hz", hz100 / 100, labs(hz100) % 100);
+  syncRootFreqEditFields();
 }
 
 // ---- root key (physical hex capture) and root frequency ----
@@ -10985,39 +10843,74 @@ void openRootKeyCapture() {
 }
 GEMItem menuItemRootKey(lcRootKeyLabel, openRootKeyCapture);
 
-void rootFreqFormDone(bool accepted) {
-  if (!accepted) return;
-  performState.rootFrequencyHz = formFields[0].value / 100.0f;
+/*
+    Root frequency page: plain GEM spinners (whole Hz plus hundredths)
+    that apply live, matching the style of every other settings panel.
+  */
+int rootFreqHzEdit = 261;
+int rootFreqFineEdit = 63;  // hundredths of a Hz
+const GEMSpinnerBoundariesInt spinnerBoundariesRootHz = { 1, 8, 20000 };
+const GEMSpinnerBoundariesInt spinnerBoundariesFine = { 1, 0, 99 };
+GEMSpinner spinnerRootHz(spinnerBoundariesRootHz);
+GEMSpinner spinnerFineHundredths(spinnerBoundariesFine, GEM_LOOP);
+void syncRootFreqEditFields() {
+  long hz100 = lroundf(performState.rootFrequencyHz * 100.0f);
+  rootFreqHzEdit = (int)(hz100 / 100);
+  rootFreqFineEdit = (int)(labs(hz100) % 100);
+}
+void rootFreqChanged() {
+  performState.rootFrequencyHz = rootFreqHzEdit + rootFreqFineEdit / 100.0f;
   markSettingsDirty();
   assignPitches();
   updateSynthWithNewFreqs();
   refreshLayoutCreatorLabels();
 }
-void openRootFreqForm() {
-  formFields[0] = { "Freq", FORM_TYPE_FIXED2,
-                    (int32_t)lroundf(performState.rootFrequencyHz * 100.0f),
-                    800, 2000000, nullptr, false };
-  openFormEntry("Root Frequency", 1, nullptr, rootFreqFormDone);
-}
-GEMItem menuItemRootFreq(lcRootFreqLabel, openRootFreqForm);
+GEMItem menuItemRootHz("Hz", rootFreqHzEdit, spinnerRootHz, rootFreqChanged);
+GEMItem menuItemRootFine("+0.01 Hz", rootFreqFineEdit, spinnerFineHundredths, rootFreqChanged);
+GEMItem menuItemRootFreq(lcRootFreqLabel, menuPageRootFreq);
 
-// ---- tuning creation (equal temperament from period + divisions) ----
-const char* const periodModeLabels[2] = { "Ratio", "Cents" };
+/*
+    Tuning creation page (equal temperament from period + divisions):
+    a normal GEM page whose fields hide/show with the period mode.
+  */
+byte createPeriodMode = 0;  // 0 = ratio, 1 = cents
+SelectOptionByte optionBytePeriodMode[] = { { "Ratio", 0 }, { "Cents", 1 } };
+GEMSelect selectPeriodMode(2, optionBytePeriodMode);
+int createNumerEdit = 2;
+int createDenomEdit = 1;
+int createCentsEdit = 1200;
+int createCentsFineEdit = 0;  // hundredths of a cent
+int createNotesEdit = 12;
 char periodEquivLabel[20];
+GEMItem menuItemPeriodEquiv(periodEquivLabel);
 float pendingTuningPeriodCents = 1200.0f;
 int pendingTuningDivisions = 12;
 
 float tuningCreatePeriodCents() {
-  if (formFields[0].value == 0) {  // ratio mode
-    return ratioToCents((float)formFields[1].value / (float)formFields[2].value);
+  if (createPeriodMode == 0) {  // ratio mode
+    return ratioToCents((float)createNumerEdit / (float)createDenomEdit);
   }
-  return formFields[3].value / 100.0f;
+  return createCentsEdit + createCentsFineEdit / 100.0f;
 }
+void tuningCreateOnChange();  // hides fields per mode; defined after the items
+const GEMSpinnerBoundariesInt spinnerBoundariesRatioPart = { 1, 1, 9999 };
+const GEMSpinnerBoundariesInt spinnerBoundariesCentsWhole = { 1, 1, 4800 };
+const GEMSpinnerBoundariesInt spinnerBoundariesNotes = { 1, 1, MAX_SCALE_DIVISIONS };
+GEMSpinner spinnerRatioPart(spinnerBoundariesRatioPart);
+GEMSpinner spinnerCentsWhole(spinnerBoundariesCentsWhole);
+GEMSpinner spinnerNotes(spinnerBoundariesNotes);
+GEMItem menuItemPeriodMode("Mode", createPeriodMode, selectPeriodMode, tuningCreateOnChange);
+GEMItem menuItemCreateNumer("Numer", createNumerEdit, spinnerRatioPart, tuningCreateOnChange);
+GEMItem menuItemCreateDenom("Denom", createDenomEdit, spinnerRatioPart, tuningCreateOnChange);
+GEMItem menuItemCreateCents("Cents", createCentsEdit, spinnerCentsWhole, tuningCreateOnChange);
+GEMItem menuItemCreateFine("+0.01 c", createCentsFineEdit, spinnerFineHundredths, tuningCreateOnChange);
+GEMItem menuItemCreateNotes("Notes", createNotesEdit, spinnerNotes);
 void tuningCreateOnChange() {
-  bool ratioMode = (formFields[0].value == 0);
-  formFields[1].hidden = !ratioMode;
-  formFields[2].hidden = !ratioMode;
-  formFields[3].hidden = ratioMode;
+  bool ratioMode = (createPeriodMode == 0);
+  menuItemCreateNumer.hide(!ratioMode);
+  menuItemCreateDenom.hide(!ratioMode);
+  menuItemCreateCents.hide(ratioMode);
+  menuItemCreateFine.hide(ratioMode);
   long c100 = lroundf(tuningCreatePeriodCents() * 100.0f);
   snprintf(periodEquivLabel, sizeof(periodEquivLabel), "= %ld.%02ld c", c100 / 100, labs(c100) % 100);
 }
@@ -11032,24 +10925,14 @@ void tuningCreateNamed(bool accepted, const char* name) {
   markSettingsDirty();
   rebuildRuntimeStateFromCurrentSelection();
 }
-void tuningCreateFormDone(bool accepted) {
-  if (!accepted) return;
+void tuningCreateConfirm() {
   float cents = tuningCreatePeriodCents();
   if (cents < 1.0f) return;  // degenerate period
   pendingTuningPeriodCents = cents;
-  pendingTuningDivisions = formFields[4].value;
+  pendingTuningDivisions = createNotesEdit;
   openNameEditor("Name Tuning", "", tuningCreateNamed);
 }
-void openTuningCreateForm() {
-  formFields[0] = { "Mode", FORM_TYPE_TOGGLE, 0, 0, 1, periodModeLabels, false };
-  formFields[1] = { "Numer", FORM_TYPE_INT, 2, 1, 9999, nullptr, false };
-  formFields[2] = { "Denom", FORM_TYPE_INT, 1, 1, 9999, nullptr, false };
-  formFields[3] = { "Cents", FORM_TYPE_FIXED2, 120000, 1, 480000, nullptr, true };
-  formFields[4] = { "Notes", FORM_TYPE_INT, 12, 1, MAX_SCALE_DIVISIONS, nullptr, false };
-  formFields[5] = { periodEquivLabel, FORM_TYPE_READONLY, 0, 0, 0, nullptr, false };
-  openFormEntry("Create Tuning", 6, tuningCreateOnChange, tuningCreateFormDone);
-}
-GEMItem menuItemTuningCreate("Create...", openTuningCreateForm);
+GEMItem menuItemTuningCreateGo("Create...", tuningCreateConfirm);
 GEMItem menuItemTuningSeparator("--------------");
 
 // ---- layout by steps ----
@@ -11319,6 +11202,7 @@ void createLayoutCreatorMenuItems() {
   refreshColorDegreeLabels();
   refreshScaleDegreeLabels();
   refreshUserLibraryMenuItems();
+  tuningCreateOnChange();  // initialize field visibility and the equivalence label
 }
 
 /*
@@ -11397,8 +11281,16 @@ void createSynthPresetMenuItems() {
 void setupTuningMenuPage() {
   menuPageLayoutCreator.addMenuItem(menuGotoTuning);
   menuPageTuning.addMenuItem(menuItemLcTuningNow);
-  menuPageTuning.addMenuItem(menuItemTuningCreate);
+  menuPageTuning.addMenuItem(menuGotoTuningCreate);
   menuPageTuning.addMenuItem(menuItemTuningSeparator);
+  menuPageTuningCreate.addMenuItem(menuItemPeriodMode);
+  menuPageTuningCreate.addMenuItem(menuItemCreateNumer);
+  menuPageTuningCreate.addMenuItem(menuItemCreateDenom);
+  menuPageTuningCreate.addMenuItem(menuItemCreateCents);
+  menuPageTuningCreate.addMenuItem(menuItemCreateFine);
+  menuPageTuningCreate.addMenuItem(menuItemCreateNotes);
+  menuPageTuningCreate.addMenuItem(menuItemPeriodEquiv);
+  menuPageTuningCreate.addMenuItem(menuItemTuningCreateGo);
   createTuningMenuItems();
   menuPageTuning.addMenuItem(menuItemToggleDynamicJI);
   menuPageTuning.addMenuItem(menuItemToggleJI_BPM);
@@ -11446,6 +11338,8 @@ void setupLayoutCreatorMenuPage() {
   menuPageColorEdit.addMenuItem(menuItemColorEditDone);
   menuPageLayoutCreator.addMenuItem(menuItemRootKey);
   menuPageLayoutCreator.addMenuItem(menuItemRootFreq);
+  menuPageRootFreq.addMenuItem(menuItemRootHz);
+  menuPageRootFreq.addMenuItem(menuItemRootFine);
 }
 
 void setupScalesMenuPage() {
