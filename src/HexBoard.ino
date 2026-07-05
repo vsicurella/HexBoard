@@ -3534,7 +3534,13 @@ constexpr byte MIDID_NONE = 0;
 constexpr byte MIDID_USB = 1;
 constexpr byte MIDID_SER = 2;
 constexpr byte MIDID_BOTH = 3;
+// Build with -DNO_SERIAL_MIDI to silence the TRS UART stream (diagnostic:
+// serial MIDI traffic can couple audibly into the audio output path).
+#ifdef NO_SERIAL_MIDI
+byte midiD = MIDID_USB;
+#else
 byte midiD = MIDID_USB | MIDID_SER;
+#endif
 
 // What program change number we last sent (General MIDI/Roland MT-32)
 byte programChange = 0;
