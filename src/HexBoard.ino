@@ -10941,8 +10941,6 @@ int createCentsFineEdit = 0;  // hundredths of a cent
 int createNotesEdit = 12;
 char periodEquivLabel[20];
 GEMItem menuItemPeriodEquiv(periodEquivLabel);
-float pendingTuningPeriodCents = 1200.0f;
-int pendingTuningDivisions = 12;
 
 float tuningCreatePeriodCents() {
   if (createPeriodMode == 0) {  // ratio mode
@@ -10950,7 +10948,22 @@ float tuningCreatePeriodCents() {
   }
   return createCentsEdit + createCentsFineEdit / 100.0f;
 }
-void tuningCreateOnChange();  // hides fields per mode; defined after the items
+// Default name for the tuning being created: "15edo" for octave
+// periods, "10ed(3/2)" for other ratios, "13ed1902c" for cents entry.
+void defaultCreateTuningName(char* out, size_t len) {
+  if (createPeriodMode == 0) {
+    if (createNumerEdit == 2 * createDenomEdit) {
+      snprintf(out, len, "%dedo", createNotesEdit);
+    } else {
+      snprintf(out, len, "%ded(%d/%d)", createNotesEdit, createNumerEdit, createDenomEdit);
+    }
+  } else if (createCentsEdit == 1200 && createCentsFineEdit == 0) {
+    snprintf(out, len, "%dedo", createNotesEdit);
+  } else {
+    snprintf(out, len, "%ded%ldc", createNotesEdit, lroundf(tuningCreatePeriodCents()));
+  }
+}
+void tuningCreateOnChange();  // applies the tuning live; defined after the items
 const GEMSpinnerBoundariesInt spinnerBoundariesRatioPart = { 1, 1, 9999 };
 const GEMSpinnerBoundariesInt spinnerBoundariesCentsWhole = { 1, 1, 4800 };
 const GEMSpinnerBoundariesInt spinnerBoundariesNotes = { 1, 1, MAX_SCALE_DIVISIONS };
@@ -10962,7 +10975,9 @@ GEMItem menuItemCreateNumer("Numer", createNumerEdit, spinnerRatioPart, tuningCr
 GEMItem menuItemCreateDenom("Denom", createDenomEdit, spinnerRatioPart, tuningCreateOnChange);
 GEMItem menuItemCreateCents("Cents", createCentsEdit, spinnerCentsWhole, tuningCreateOnChange);
 GEMItem menuItemCreateFine("+0.01 c", createCentsFineEdit, spinnerFineHundredths, tuningCreateOnChange);
-GEMItem menuItemCreateNotes("Notes", createNotesEdit, spinnerNotes);
+GEMItem menuItemCreateNotes("Notes", createNotesEdit, spinnerNotes, tuningCreateOnChange);
+// Every field change applies the equal temperament to the board
+// immediately (the Save item only stores it as a named preset).
 void tuningCreateOnChange() {
   bool ratioMode = (createPeriodMode == 0);
   menuItemCreateNumer.hide(!ratioMode);
@@ -10971,26 +10986,55 @@ void tuningCreateOnChange() {
   menuItemCreateFine.hide(ratioMode);
   long c100 = lroundf(tuningCreatePeriodCents() * 100.0f);
   snprintf(periodEquivLabel, sizeof(periodEquivLabel), "= %ld.%02ld c", c100 / 100, labs(c100) % 100);
-}
-void tuningCreateNamed(bool accepted, const char* name) {
-  if (!accepted) return;
-  tuningState.setEqualPeriod((name[0] != '\0') ? name : "Custom ET",
-                             pendingTuningDivisions, pendingTuningPeriodCents);
+  float cents = tuningCreatePeriodCents();
+  if (cents < 1.0f) return;  // degenerate period; keep the current tuning
+  char name[NAME_MAX + 1];
+  defaultCreateTuningName(name, sizeof(name));
+  tuningState.setEqualPeriod(name, createNotesEdit, cents);
   scaleState.setAll();
-  saveLibraryEntry(LibType::Tuning, tuningState.name.c_str());
-  refreshUserLibraryMenuItems();
-  refreshLayoutCreatorLabels();
   markSettingsDirty();
   rebuildRuntimeStateFromCurrentSelection();
+  refreshLayoutCreatorLabels();
+  refreshColorDegreeLabels();
+  refreshScaleDegreeLabels();
 }
-void tuningCreateConfirm() {
-  float cents = tuningCreatePeriodCents();
-  if (cents < 1.0f) return;  // degenerate period
-  pendingTuningPeriodCents = cents;
-  pendingTuningDivisions = createNotesEdit;
-  openNameEditor("Name Tuning", "", tuningCreateNamed);
+// live per-detent previews while a field is being edited
+void previewCreateMode(GEMPreviewCallbackData previewData) {
+  createPeriodMode = previewData.previewValByte;
+  tuningCreateOnChange();
 }
-GEMItem menuItemTuningCreateGo("Create...", tuningCreateConfirm);
+void previewCreateNumer(GEMPreviewCallbackData previewData) {
+  createNumerEdit = previewData.previewValInt;
+  tuningCreateOnChange();
+}
+void previewCreateDenom(GEMPreviewCallbackData previewData) {
+  createDenomEdit = previewData.previewValInt;
+  tuningCreateOnChange();
+}
+void previewCreateCents(GEMPreviewCallbackData previewData) {
+  createCentsEdit = previewData.previewValInt;
+  tuningCreateOnChange();
+}
+void previewCreateFine(GEMPreviewCallbackData previewData) {
+  createCentsFineEdit = previewData.previewValInt;
+  tuningCreateOnChange();
+}
+void previewCreateNotes(GEMPreviewCallbackData previewData) {
+  createNotesEdit = previewData.previewValInt;
+  tuningCreateOnChange();
+}
+void tuningSaveAsNamed(bool accepted, const char* name) {
+  if (!accepted || name[0] == '\0') return;
+  tuningState.name = name;
+  saveLibraryEntry(LibType::Tuning, name);
+  refreshUserLibraryMenuItems();
+  refreshLayoutCreatorLabels();
+}
+void openTuningSaveAs() {
+  tuningCreateOnChange();  // make sure the current fields are applied
+  openNameEditor("Name Tuning", tuningState.name.c_str(), tuningSaveAsNamed);
+}
+GEMItem menuItemTuningCreateGo("Save...", openTuningSaveAs);
 GEMItem menuItemTuningSeparator("--------------");
 
 // ---- layout by steps ----
@@ -11341,12 +11385,12 @@ void setupTuningMenuPage() {
   menuPageTuning.addMenuItem(menuItemLcTuningNow);
   menuPageTuning.addMenuItem(menuGotoTuningCreate);
   menuPageTuning.addMenuItem(menuItemTuningSeparator);
-  menuPageTuningCreate.addMenuItem(menuItemPeriodMode);
-  menuPageTuningCreate.addMenuItem(menuItemCreateNumer);
-  menuPageTuningCreate.addMenuItem(menuItemCreateDenom);
-  menuPageTuningCreate.addMenuItem(menuItemCreateCents);
-  menuPageTuningCreate.addMenuItem(menuItemCreateFine);
-  menuPageTuningCreate.addMenuItem(menuItemCreateNotes);
+  addPreviewMenuItem(menuPageTuningCreate, menuItemPeriodMode, previewCreateMode);
+  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateNumer, previewCreateNumer);
+  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateDenom, previewCreateDenom);
+  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateCents, previewCreateCents);
+  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateFine, previewCreateFine);
+  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateNotes, previewCreateNotes);
   menuPageTuningCreate.addMenuItem(menuItemPeriodEquiv);
   menuPageTuningCreate.addMenuItem(menuItemTuningCreateGo);
   createTuningMenuItems();

@@ -97,7 +97,7 @@ Everything that defines the mapping of the board lives here: the tuning, the lay
 
 Shows the current tuning name at the top, then:
 
-- `Create` opens the equal-temperament builder, a normal settings page: a `Mode` selector chooses whether the period is entered as a ratio (`Numer`/`Denom` spinners, e.g. `2/1` or `3/1`) or in cents (`Cents` plus a `+0.01 c` fine spinner); set the number of `Notes`, check the read-only cents-equivalence line, and pick `Create...`. You then name the tuning with the character editor and it is saved to your tuning library.
+- `Create` opens the equal-temperament builder, a normal settings page: a `Mode` selector chooses whether the period is entered as a ratio (`Numer`/`Denom` spinners, e.g. `2/1` or `3/1`) or in cents (`Cents` plus a `+0.01 c` fine spinner), and `Notes` sets the divisions. Every change applies to the board live — play while you dial it in. A read-only line shows the period's cents equivalence, and the tuning takes an automatic name (`15edo` for octave periods, `10ed(3/2)` or `13ed1902c` otherwise). `Save...` optionally stores it in your tuning library, opening the name editor pre-filled with that name.
 - The factory tuning list (12 EDO through Carlos Gamma).
 - The `Dynamic JI` / `JI BPM Sync` / `Beat BPM` / `BPM Mult.` controls.
 - Your named user tunings, including tunings uploaded from a computer: `tools/hexboard_tuning.py` converts Scala `.scl` files (up to `87` notes) and sends them over MIDI SysEx (see the delegated-control reference).
