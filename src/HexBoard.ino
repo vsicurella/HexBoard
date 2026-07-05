@@ -430,7 +430,12 @@ constexpr byte LED_CURRENT_LIMIT_2000MA = 6;
 constexpr byte LED_CURRENT_LIMIT_3000MA = 7;
 constexpr byte LED_CURRENT_LIMIT_MAX_MODE = LED_CURRENT_LIMIT_3000MA;
 
-byte ledCurrentLimitMode = LED_CURRENT_LIMIT_OFF;
+// Default lowered from 1.5 A to 500 mA (USB2 budget) on this branch: on
+// weak USB hosts (PC front-panel ports, hubs) the higher budgets let LED
+// current sag 5V into audible supply ripple on both audio outputs and,
+// with the buzzer added, brownout resets (validated on a V1.2 board,
+// 2026-07). Keep in sync with factoryDefaults[].
+byte ledCurrentLimitMode = LED_CURRENT_LIMIT_500MA;
 uint16_t ledCurrentLimitMilliamps = 0;
 
 // V1.2 calibration: laptop-side USB meter readings with Diatonic / 12EDO /
@@ -7730,7 +7735,7 @@ const uint8_t factoryDefaults[NUM_SETTINGS] = {
   /* EnvelopeSustainLevel         */ 127,
   /* EnvelopeReleaseIndex         */ 4,
   /* Display played notes         */ 1,
-  /* LED current limit mode       */ LED_CURRENT_LIMIT_1500MA,
+  /* LED current limit mode       */ LED_CURRENT_LIMIT_500MA,
   /* SynthDrive                   */ SYNTH_DRIVE_OFF,
   /* SynthModTarget               */ SYNTH_MOD_TARGET_TONE,
   /* SynthVibratoSpeed            */ SYNTH_VIBRATO_SPEED_DEFAULT,

@@ -155,7 +155,7 @@ Options include:
 
 Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, `Diatonic`, and `Custom` (the user-edited degree color table from Layout Creator > Color). Every mode follows the active tuning's cents table, so they work in unequal tunings too. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
 
-`LED Limit` helps prevent power problems by lowering LED output when a bright setting would draw too much current. This matters most in bright modes such as `Filament` and `Diatonic`. `Off` leaves the LEDs uncapped and can cause resets at extreme brightness. The numbered limits use hardware-specific calibration tables for `V1.1` and `V1.2` boards. The factory default is `1.5 A`, calibrated to provide a similar actual USB-side draw on both hardware revisions and stable behavior on most power supplies.
+`LED Limit` helps prevent power problems by lowering LED output when a bright setting would draw too much current. This matters most in bright modes such as `Filament` and `Diatonic`. `Off` leaves the LEDs uncapped and can cause resets at extreme brightness. The numbered limits use hardware-specific calibration tables for `V1.1` and `V1.2` boards. The factory default is `500 mA` (the USB 2.0 budget): on ordinary computer USB ports, higher budgets let the LED draw put audible ripple on the audio outputs and can sag the supply into a reset once the buzzer joins in. Raise the limit only on a verified supply such as a wall charger.
 
 ### Synth Options
 
@@ -479,7 +479,15 @@ That is expected when you only changed color, brightness, or animation settings.
 
 ### The board resets when lots of LEDs turn white
 
-That usually means the LED draw is too high for the current power source. Lower `Brightness`, lower `Rest Bright`, or (most importantly) set `LED Limit` in `Colors & LEDs` to a safer value such as `500 mA`, `1.0 A`, or the factory-default `1.5 A`.
+That usually means the LED draw is too high for the current power source. Lower `Brightness`, lower `Rest Bright`, or keep `LED Limit` in `Colors & LEDs` at the factory-default `500 mA` (raise it only on a power source you have verified, such as a wall charger).
+
+### Buzzing or fuzzy noise on the audio jack or buzzer
+
+If the onboard synth sounds textured or fuzzy -- especially in poly mode, and especially with many or bright LEDs lit -- the noise is usually supply ripple from the power source, not the synth itself. Computer USB ports (front-panel ports and hubs in particular) are the usual culprits; the same ripple, pushed further, causes the resets described above. Fixes, in order of effectiveness:
+
+- Power the board from a good wall charger instead of a computer port.
+- Keep `LED Limit` at `500 mA` and use moderate `Brightness` settings.
+- Turn the buzzer off when playing through the audio jack on a weak supply.
 
 ### A tuning change reshuffled everything
 
