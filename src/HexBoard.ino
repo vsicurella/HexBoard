@@ -88,6 +88,18 @@ constexpr byte SCLPIN = 17;
 #include "pico/time.h" // Allows me to set delays that don't disable interrupts
 #include "hardware/structs/sio.h" // For fast GPIO read/write
 #include "hardware/watchdog.h" // hard-fault capture and reboot-instead-of-hang
+#include "hardware/vreg.h"     // core-voltage control for the validated overclock
+/*
+    Optional overclock: build with -DOVERCLOCK_KHZ=250000 to raise the
+    system clock at boot AFTER bumping the core voltage to 1.25 V.
+    The plain 250 MHz FQBN overclock at default voltage froze core 0
+    under piezo PWM switching (see the Makefile notes); the voltage
+    bump is the candidate fix that keeps full audio-ISR headroom for
+    high polyphony. Requires hardware validation with the buzzer.
+  */
+#ifndef OVERCLOCK_KHZ
+#define OVERCLOCK_KHZ 0
+#endif
 
 enum class EnvelopeCommand : uint8_t;
 enum class SettingKey : uint8_t;
@@ -11867,6 +11879,13 @@ void setupHardware() {
     Everything else runs on the first core.
   */
 void setup() {
+#if (OVERCLOCK_KHZ > 0)
+  // Raise the core voltage before the clock: the overclock at default
+  // voltage is electrically unstable once the piezo PWM is switching.
+  vreg_set_voltage(VREG_VOLTAGE_1_25);
+  delayMicroseconds(1000);  // let the regulator settle
+  set_sys_clock_khz(OVERCLOCK_KHZ, true);
+#endif
 #if (defined(ARDUINO_ARCH_MBED) && defined(ARDUINO_ARCH_RP2040))
   TinyUSB_Device_Init(0);  // Manual begin() is required on core without built-in support for TinyUSB such as mbed rp2040
 #endif
