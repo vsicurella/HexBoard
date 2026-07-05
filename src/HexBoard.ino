@@ -3492,6 +3492,18 @@ void RAM_FUNC(lightUpLEDs)() {
     }
   }
   applyLedCurrentLimitToFrame();
+  // WS2812s latch their last frame, so re-streaming an unchanged frame does
+  // nothing visually -- but the data burst and simultaneous PWM-phase restart
+  // of all LEDs puts a loop-rate current transient on the supply rail that is
+  // audible on the analog outputs. Only push frames that actually changed.
+  static uint8_t shownFrame[LED_COUNT * 3];
+  static bool shownFrameValid = false;
+  const uint8_t* framePixels = strip.getPixels();
+  if (shownFrameValid && memcmp(shownFrame, framePixels, sizeof(shownFrame)) == 0) {
+    return;
+  }
+  memcpy(shownFrame, framePixels, sizeof(shownFrame));
+  shownFrameValid = true;
   strip.show();
 }
 
