@@ -10926,6 +10926,7 @@ void refreshLayoutCreatorLabels() {
   long hz100 = lroundf(performState.rootFrequencyHz * 100.0f);
   snprintf(lcRootFreqLabel, sizeof(lcRootFreqLabel), "Root: %ld.%02ld Hz", hz100 / 100, labs(hz100) % 100);
   syncRootFreqEditFields();
+  syncLayoutEditSpinners();
 }
 
 // ---- root key (physical hex capture) and root frequency ----
@@ -11094,7 +11095,14 @@ void applyLayoutStepsMenu() {
   markSettingsDirty();
   refreshLayoutCreatorLabels();
 }
-GEMItem menuItemStepsApply("Apply", applyLayoutStepsMenu);
+void previewLayoutStepsAcross(GEMPreviewCallbackData previewData) {
+  layoutStepsAcrossEdit = previewData.previewValInt;
+  applyLayoutStepsMenu();
+}
+void previewLayoutStepsDnLeft(GEMPreviewCallbackData previewData) {
+  layoutStepsDnLeftEdit = previewData.previewValInt;
+  applyLayoutStepsMenu();
+}
 void layoutSaveAsNamed(bool accepted, const char* name) {
   if (!accepted || name[0] == '\0') return;
   layoutState.name = name;
@@ -11121,7 +11129,7 @@ GEMItem menuItemGralPeriod("Period", gralPeriodEdit, spinnerGralPeriod);
 GEMItem menuItemGralGenerator("Generator", gralGeneratorEdit, spinnerGralValue);
 GEMItem menuItemGralSize("Size", gralSizeEdit, spinnerGralValue);
 GEMItem menuItemGralOffset("Offset", gralOffsetEdit, spinnerGralValue);
-GEMItem menuItemGralLock("Lock to tuning", gralLockEdit);
+GEMItem menuItemGralLock("Lock to tuning", gralLockEdit, gralLockToggled);
 bool resolveGralEdit(GralParams& p) {
   p.period = gralLockEdit ? (int16_t)tuningState.degrees : (int16_t)gralPeriodEdit;
   if (gralLockEdit) gralPeriodEdit = p.period;
@@ -11144,7 +11152,55 @@ void applyGralLayoutMenu() {
   markSettingsDirty();
   refreshLayoutCreatorLabels();
 }
-GEMItem menuItemGralApply("Apply", applyGralLayoutMenu);
+void previewGralPeriod(GEMPreviewCallbackData previewData) {
+  gralPeriodEdit = previewData.previewValInt;
+  applyGralLayoutMenu();
+}
+void previewGralGenerator(GEMPreviewCallbackData previewData) {
+  gralGeneratorEdit = previewData.previewValInt;
+  applyGralLayoutMenu();
+}
+void previewGralSize(GEMPreviewCallbackData previewData) {
+  gralSizeEdit = previewData.previewValInt;
+  applyGralLayoutMenu();
+}
+void previewGralOffset(GEMPreviewCallbackData previewData) {
+  gralOffsetEdit = previewData.previewValInt;
+  applyGralLayoutMenu();
+}
+void gralLockToggled() {
+  applyGralLayoutMenu();
+}
+
+/*
+    Keep the Steps and Gral editor spinners in step with the active
+    layout. When the layout is not Gral-derived, seed the Gral page
+    from the current tuning instead of leaving stale defaults (e.g.
+    a 12-EDO period after switching to 10edo), clamping the other
+    parameters to values valid for that period.
+  */
+void syncLayoutEditSpinners() {
+  layoutStepsAcrossEdit = layoutState.acrossSteps;
+  layoutStepsDnLeftEdit = layoutState.dnLeftSteps;
+  const GralParams& g = layoutState.gral;
+  if (g.valid) {
+    gralPeriodEdit = g.period;
+    gralGeneratorEdit = g.generator;
+    gralSizeEdit = g.size;
+    gralOffsetEdit = g.offset;
+    gralLockEdit = g.lockToTuning;
+    return;
+  }
+  gralPeriodEdit = tuningState.degrees;
+  if (gralGeneratorEdit >= gralPeriodEdit) gralGeneratorEdit = gralPeriodEdit - 1;
+  if (gralGeneratorEdit < 1) gralGeneratorEdit = 1;
+  gral::MosInfo info;
+  if (gral::mosProperties(gralPeriodEdit, gralGeneratorEdit, info)) {
+    gralSizeEdit = gral::snapSize(info, gralSizeEdit);
+  }
+  if (gralOffsetEdit >= gralSizeEdit) gralOffsetEdit = gralSizeEdit - 1;
+  if (gralOffsetEdit < 0) gralOffsetEdit = 0;
+}
 
 /*
     When the active layout (and any color/scale contexts generated
@@ -11494,16 +11550,14 @@ void setupLayoutMenuPage() {
   menuPageLayout.addMenuItem(mirrorUpDownGEMItem);
   menuPageLayout.addMenuItem(menuItemSelectLayoutRotation);
   // steps entry
-  menuPageLayoutSteps.addMenuItem(menuItemStepsAcross);
-  menuPageLayoutSteps.addMenuItem(menuItemStepsDnLeft);
-  menuPageLayoutSteps.addMenuItem(menuItemStepsApply);
+  addPreviewMenuItem(menuPageLayoutSteps, menuItemStepsAcross, previewLayoutStepsAcross);
+  addPreviewMenuItem(menuPageLayoutSteps, menuItemStepsDnLeft, previewLayoutStepsDnLeft);
   // Gral entry
-  menuPageLayoutGral.addMenuItem(menuItemGralPeriod);
-  menuPageLayoutGral.addMenuItem(menuItemGralGenerator);
-  menuPageLayoutGral.addMenuItem(menuItemGralSize);
-  menuPageLayoutGral.addMenuItem(menuItemGralOffset);
+  addPreviewMenuItem(menuPageLayoutGral, menuItemGralPeriod, previewGralPeriod);
+  addPreviewMenuItem(menuPageLayoutGral, menuItemGralGenerator, previewGralGenerator);
+  addPreviewMenuItem(menuPageLayoutGral, menuItemGralSize, previewGralSize);
+  addPreviewMenuItem(menuPageLayoutGral, menuItemGralOffset, previewGralOffset);
   menuPageLayoutGral.addMenuItem(menuItemGralLock);
-  menuPageLayoutGral.addMenuItem(menuItemGralApply);
 }
 
 void setupLayoutCreatorMenuPage() {

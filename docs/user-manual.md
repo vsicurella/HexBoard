@@ -108,8 +108,8 @@ Choosing a factory tuning also resets the layout to the first valid layout for t
 
 Shows the current layout name, then:
 
-- `Steps` lets you define a layout directly by its two step sizes: `Across` (one hex to the right) and `Dn-Left` (one hex down-left), then `Apply`.
-- `Gral` builds a layout from Erv Wilson's generalized keyboard parameters: `Period`, `Generator`, `Size` (snapped to a valid MOS size), `Offset`, and a `Lock to tuning` toggle that pins the period to the tuning's note count. `Apply` derives the step vectors.
+- `Steps` lets you define a layout directly by its two step sizes: `Across` (one hex to the right) and `Dn-Left` (one hex down-left). Changes apply to the board live as you turn each spinner, like the tuning creator.
+- `Gral` builds a layout from Erv Wilson's generalized keyboard parameters: `Period`, `Generator`, `Size` (snapped to a valid MOS size), `Offset`, and a `Lock to tuning` toggle that pins the period to the tuning's note count. Every change applies live; invalid combinations are skipped, keeping the last valid layout. Both pages always open showing the active layout's values, and when the current layout is not Gral-derived the `Gral` page is seeded from the current tuning's note count.
 - `Save As...` names the current layout into your layout library.
 - The factory layout list for the current tuning, then `Mirror Ver.` / `Mirror Hor.` / `Rotate`, then your named user layouts.
 
