@@ -100,6 +100,11 @@ constexpr byte SCLPIN = 17;
 #ifndef OVERCLOCK_KHZ
 #define OVERCLOCK_KHZ 0
 #endif
+// Core voltage used with the overclock; override with e.g.
+// -DOVERCLOCK_VREG=VREG_VOLTAGE_1_30 (the RP2040 spec ceiling).
+#ifndef OVERCLOCK_VREG
+#define OVERCLOCK_VREG VREG_VOLTAGE_1_25
+#endif
 
 enum class EnvelopeCommand : uint8_t;
 enum class SettingKey : uint8_t;
@@ -11882,7 +11887,7 @@ void setup() {
 #if (OVERCLOCK_KHZ > 0)
   // Raise the core voltage before the clock: the overclock at default
   // voltage is electrically unstable once the piezo PWM is switching.
-  vreg_set_voltage(VREG_VOLTAGE_1_25);
+  vreg_set_voltage(OVERCLOCK_VREG);
   delayMicroseconds(1000);  // let the regulator settle
   set_sys_clock_khz(OVERCLOCK_KHZ, true);
 #endif
