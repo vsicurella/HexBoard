@@ -10991,7 +10991,10 @@ void tuningCreateOnChange() {
   char name[NAME_MAX + 1];
   defaultCreateTuningName(name, sizeof(name));
   tuningState.setEqualPeriod(name, createNotesEdit, cents);
-  scaleState.setAll();
+  if (!(scaleState.gral.valid && scaleState.gral.lockToTuning)) {
+    scaleState.setAll();  // Gral-locked scales are re-derived instead
+  }
+  regenerateLockedGralState();
   markSettingsDirty();
   rebuildRuntimeStateFromCurrentSelection();
   refreshLayoutCreatorLabels();
@@ -11102,6 +11105,44 @@ void applyGralLayoutMenu() {
   refreshLayoutCreatorLabels();
 }
 GEMItem menuItemGralApply("Apply", applyGralLayoutMenu);
+
+/*
+    When the active layout (and any color/scale contexts generated
+    from Gral parameters) are locked to the tuning, follow live
+    tuning-size changes by re-deriving them for the new period, with
+    generator and size snapped to valid values.
+  */
+void regenerateLockedGralState() {
+  int16_t degrees = (int16_t)tuningState.degrees;
+  auto refit = [degrees](GralParams& p) -> bool {
+    if (!(p.valid && p.lockToTuning && p.period != degrees)) return false;
+    p.period = degrees;
+    if (p.generator >= p.period) p.generator = p.period - 1;
+    if (p.generator < 1) p.generator = 1;
+    gral::MosInfo info;
+    if (!gral::mosProperties(p.period, p.generator, info)) return false;
+    p.size = gral::snapSize(info, p.size);
+    if (p.offset >= p.size) p.offset = p.size - 1;
+    if (p.offset < 0) p.offset = 0;
+    return true;
+  };
+  GralParams p = layoutState.gral;
+  if (refit(p) && layoutState.setFromGral(p)) {
+    // keep the Gral page spinners in step with the regenerated layout
+    gralPeriodEdit = p.period;
+    gralGeneratorEdit = p.generator;
+    gralSizeEdit = p.size;
+    gralOffsetEdit = p.offset;
+  }
+  p = colorState.gral;
+  if (refit(p)) {
+    colorState.fillFromGral(p, tuningState.degrees);
+  }
+  p = scaleState.gral;
+  if (refit(p)) {
+    scaleState.setFromGral(p, tuningState.degrees);
+  }
+}
 GEMItem menuItemLayoutSeparator("--------------");
 
 // ---- per-degree color editing ----
