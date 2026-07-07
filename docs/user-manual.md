@@ -91,7 +91,7 @@ The main menu includes:
 
 ### Layouts
 
-Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor. The page shows the current tuning and layout at the top, then:
+Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor. The page's title line summarizes the current state — `Layouts - 12edo, Gral 7/12/7` (generator/period/naturals), or the layout's name when it is not Gral-derived. Below it:
 
 - `Gral` opens the combined layout editor (next section).
 - `Save...` stores the whole picture — the tuning, the layout, and the colors — as a named layout preset, opening the name editor pre-filled with the tuning's name.
@@ -107,7 +107,7 @@ The combined editor builds an equal temperament and its generalized-keyboard (Gr
 
 - `T. Period` chooses whether the tuning's period is entered as a ratio (`Numer`/`Denom` spinners, e.g. `2/1` or `3/1`) or in cents (`Cents` plus a `Fine` hundredths spinner). A read-only line shows the period's cents equivalence.
 - `L. Period` sets the number of divisions of the period — the tuning's note count, which is also the layout's period.
-- `Generator` sets the generator interval in scale steps. Values that would not visit every degree snap to the nearest number coprime with the period.
+- `Generator` sets the generator interval in scale steps. The list only offers values coprime with the layout period, so every choice visits all degrees.
 - `Naturals` sets the size of the nominal ("white key") scale. Only the valid MOS sizes for the current period/generator pair are offered.
 - `Offset` rotates the generator chain so that this many generators sit below the root (default `0`).
 - Below the `---Colors---` separator, one entry per automatic color group — `Naturals` (the nominal scale) and the `Group N` accidental tiers — each showing its color as a hex code. Selecting one opens the `Hue` / `Sat` / `Val` editor with live LED preview; `Done` returns. The groups and their default colors are recalculated whenever a Gral value changes.

@@ -10950,8 +10950,10 @@ char lcTuningLabel[24];
 char lcLayoutLabel[24];
 char lcRootKeyLabel[20];
 char lcRootFreqLabel[22];
-GEMItem menuItemLcTuningNow(lcTuningLabel);
-GEMItem menuItemLcLayoutNow(lcLayoutLabel);
+// The Layouts page shows the current tuning + Gral shape in its title
+// line instead of readonly items: "Layouts - 12edo, Gral 7/12/7"
+// (generator/period/naturals).
+char layoutsPageTitle[44] = "Layouts";
 // The Tuning and Layout detail pages keep their own "Now:" headers
 // (a GEMItem may belong to only one page); these share the buffers.
 GEMItem menuItemTuningNowDetail(lcTuningLabel);
@@ -10959,6 +10961,15 @@ GEMItem menuItemLayoutNowDetail(lcLayoutLabel);
 void refreshLayoutCreatorLabels() {
   snprintf(lcTuningLabel, sizeof(lcTuningLabel), "Now: %s", tuningState.name.c_str());
   snprintf(lcLayoutLabel, sizeof(lcLayoutLabel), "Now: %s", layoutState.name.c_str());
+  if (layoutState.gral.valid) {
+    snprintf(layoutsPageTitle, sizeof(layoutsPageTitle), "Layouts - %s, Gral %d/%d/%d",
+             tuningState.name.c_str(), layoutState.gral.generator,
+             layoutState.gral.period, layoutState.gral.size);
+  } else {
+    snprintf(layoutsPageTitle, sizeof(layoutsPageTitle), "Layouts - %s, %s",
+             tuningState.name.c_str(), layoutState.name.c_str());
+  }
+  menuPageLayoutCreator.setTitle(layoutsPageTitle);
   snprintf(lcRootKeyLabel, sizeof(lcRootKeyLabel), "Root Key: %u", performState.rootHex);
   long hz100 = lroundf(performState.rootFrequencyHz * 100.0f);
   snprintf(lcRootFreqLabel, sizeof(lcRootFreqLabel), "Root: %ld.%02ld Hz", hz100 / 100, labs(hz100) % 100);
@@ -11063,17 +11074,20 @@ GEMItem menuItemCreateNotes("L. Period", createNotesEdit, spinnerNotes, gralComb
 int gralGeneratorEdit = 7;
 int gralSizeEdit = 7;
 int gralOffsetEdit = 0;
-const GEMSpinnerBoundariesInt spinnerBoundariesGralGenerator = { 1, 1, MAX_SCALE_DIVISIONS - 1 };
 const GEMSpinnerBoundariesInt spinnerBoundariesGralOffset = { 1, 0, MAX_SCALE_DIVISIONS - 1 };
-GEMSpinner spinnerGralGenerator(spinnerBoundariesGralGenerator);
 GEMSpinner spinnerGralOffset(spinnerBoundariesGralOffset);
+// "Generator" only offers values coprime with the layout period; the
+// option list is rebuilt in place whenever the period changes.
+SelectOptionInt generatorOptions[MAX_SCALE_DIVISIONS];
+char generatorOptionLabels[MAX_SCALE_DIVISIONS][4];
+GEMSelect selectGralGenerator(1, generatorOptions);
 // "Naturals" only offers the valid MOS sizes for the current
 // period/generator pair; the option list is rebuilt in place with
 // placement new whenever either of those changes.
 SelectOptionInt naturalsOptions[gral::GRAL_MAX_ENTRIES];
 char naturalsOptionLabels[gral::GRAL_MAX_ENTRIES][6];
 GEMSelect selectGralNaturals(1, naturalsOptions);
-GEMItem menuItemGralGenerator("Generator", gralGeneratorEdit, spinnerGralGenerator, gralComboOnChange);
+GEMItem menuItemGralGenerator("Generator", gralGeneratorEdit, selectGralGenerator, gralComboOnChange);
 GEMItem menuItemGralNaturals("Naturals", gralSizeEdit, selectGralNaturals, gralComboOnChange);
 GEMItem menuItemGralOffset("Offset", gralOffsetEdit, spinnerGralOffset, gralComboOnChange);
 GEMItem menuItemGralColorsSeparator("---Colors---");
@@ -11092,7 +11106,26 @@ int nearestCoprime(int period, int g) {
   }
   return 1;
 }
+void rebuildGeneratorSelect(int period) {
+  static int builtPeriod = -1;
+  if (period == builtPeriod) return;
+  builtPeriod = period;
+  byte count = 0;
+  for (int g = 1; g < period && count < MAX_SCALE_DIVISIONS; g++) {
+    if (!gral::isCoprime(period, g)) continue;
+    snprintf(generatorOptionLabels[count], sizeof(generatorOptionLabels[count]), "%d", g);
+    generatorOptions[count] = { generatorOptionLabels[count], g };
+    count++;
+  }
+  if (count == 0) {  // period < 2: keep a lone selectable value
+    snprintf(generatorOptionLabels[0], sizeof(generatorOptionLabels[0]), "1");
+    generatorOptions[0] = { generatorOptionLabels[0], 1 };
+    count = 1;
+  }
+  new (&selectGralGenerator) GEMSelect(count, generatorOptions);
+}
 void rebuildNaturalsSelect(int period, int generator) {
+  rebuildGeneratorSelect(period);  // same period drives both option lists
   // Skip redundant rebuilds: this runs from every combo-page detent,
   // including while the Naturals select itself is open in edit mode,
   // where replacing the object GEM is iterating would be unsound.
@@ -11739,8 +11772,6 @@ void setupGralComboMenuPage() {
 
 void setupLayoutCreatorMenuPage() {
   menuPageMain.addMenuItem(menuGotoLayoutCreator);
-  menuPageLayoutCreator.addMenuItem(menuItemLcTuningNow);
-  menuPageLayoutCreator.addMenuItem(menuItemLcLayoutNow);
   menuPageLayoutCreator.addMenuItem(menuGotoGralCombo);
   menuPageLayoutCreator.addMenuItem(menuItemPresetSave);
   menuPageLayoutCreator.addMenuItem(menuItemPresetDelete);
