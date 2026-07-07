@@ -270,7 +270,7 @@ Profiles are stored as one file per slot at `/profiles/p0.dat` through `/profile
 - a `ProfileFileHeader` (magic `HXP`, version byte, CRC32 of the record)
 - one `ProfileRecord` (~1 KB: name, musical state, and the slot's byte settings)
 
-Per-slot files mean auto-save rewrites only slot 0's ~1 KB and a corrupt or missing slot resets only itself. `setupFileSystem()` also creates `/lib/t`, `/lib/l`, `/lib/s`, and `/lib/c` for named user tunings, layouts, scales, and color sets.
+Per-slot files mean auto-save rewrites only slot 0's ~1 KB and a corrupt or missing slot resets only itself. `setupFileSystem()` also creates `/lib/t`, `/lib/l`, `/lib/s`, `/lib/c`, and `/lib/p` for named user tunings, layouts, scales, color sets, and combined layout presets (`LayoutPresetRec` = tuning + layout + colors, `LibType::Preset`, type char `P`).
 
 Important implementation details:
 

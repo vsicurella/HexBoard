@@ -78,7 +78,7 @@ The panic stop sends note-off style cleanup and clears active output. It is the 
 
 The main menu includes:
 
-- `Layout Creator`
+- `Layouts`
 - `Scales`
 - `Colors & LEDs`
 - `Synth Options`
@@ -89,48 +89,61 @@ The main menu includes:
 - `Load`
 - `Advanced`
 
-### Layout Creator
+### Layouts
 
-Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor.
+Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor. The page shows the current tuning and layout at the top, then:
 
-#### Layout Creator > Tuning
+- `Gral` opens the combined layout editor (next section).
+- `Save...` stores the whole picture — the tuning, the layout, and the colors — as a named layout preset, opening the name editor pre-filled with the tuning's name.
+- `Delete` removes the currently loaded preset from the library. It does nothing (beyond a log message) when no preset is loaded.
+- `Root Key` picks which physical button is the first scale degree. Press the key you want on the board (it blinks white while everything else dims), or turn the knob; click to confirm, or press a side command button to cancel.
+- `Root Freq` opens a settings page with `Hz` and `+0.01 Hz` spinners that retune the board live (default `261.63`, middle C).
+- `More...` holds the detail pages — `Tuning`, `Layout`, and `Color` — described below.
+- After the separator, your named layout presets: selecting one applies its tuning, layout, and colors together and switches the color mode to `Custom` so the saved colors show.
+
+#### Layouts > Gral
+
+The combined editor builds an equal temperament and its generalized-keyboard (Gral, after Erv Wilson) layout together, one control per line:
+
+- `T. Period` chooses whether the tuning's period is entered as a ratio (`Numer`/`Denom` spinners, e.g. `2/1` or `3/1`) or in cents (`Cents` plus a `Fine` hundredths spinner). A read-only line shows the period's cents equivalence.
+- `L. Period` sets the number of divisions of the period — the tuning's note count, which is also the layout's period.
+- `Generator` sets the generator interval in scale steps. Values that would not visit every degree snap to the nearest number coprime with the period.
+- `Naturals` sets the size of the nominal ("white key") scale. Only the valid MOS sizes for the current period/generator pair are offered.
+- `Offset` rotates the generator chain so that this many generators sit below the root (default `0`).
+- Below the `---Colors---` separator, one entry per automatic color group — `Naturals` (the nominal scale) and the `Group N` accidental tiers — each showing its color as a hex code. Selecting one opens the `Hue` / `Sat` / `Val` editor with live LED preview; `Done` returns. The groups and their default colors are recalculated whenever a Gral value changes.
+
+Every change applies to the board live — play while you dial it in. The tuning takes an automatic name (`15edo` for octave periods, `10ed(3/2)` or `13ed1902c` otherwise), editing switches the color mode to `Custom`, and invalid combinations are skipped, keeping the last valid layout. The page always opens showing the active state's values. To keep the result, name it with `Save...` on the `Layouts` page.
+
+#### Layouts > More > Tuning
 
 Shows the current tuning name at the top, then:
 
-- `Create` opens the equal-temperament builder, a normal settings page: a `Mode` selector chooses whether the period is entered as a ratio (`Numer`/`Denom` spinners, e.g. `2/1` or `3/1`) or in cents (`Cents` plus a `+0.01 c` fine spinner), and `Notes` sets the divisions. Every change applies to the board live — play while you dial it in. A read-only line shows the period's cents equivalence, and the tuning takes an automatic name (`15edo` for octave periods, `10ed(3/2)` or `13ed1902c` otherwise). `Save...` optionally stores it in your tuning library, opening the name editor pre-filled with that name.
 - The factory tuning list (12 EDO through Carlos Gamma).
 - The `Dynamic JI` / `JI BPM Sync` / `Beat BPM` / `BPM Mult.` controls.
 - Your named user tunings, including tunings uploaded from a computer: `tools/hexboard_tuning.py` converts Scala `.scl` files (up to `87` notes) and sends them over MIDI SysEx (see the delegated-control reference).
 
 Choosing a factory tuning also resets the layout to the first valid layout for that tuning and the scale to chromatic / none.
 
-#### Layout Creator > Layout
+#### Layouts > More > Layout
 
 Shows the current layout name, then:
 
-- `Steps` lets you define a layout directly by its two step sizes: `Across` (one hex to the right) and `Dn-Left` (one hex down-left). Changes apply to the board live as you turn each spinner, like the tuning creator.
-- `Gral` builds a layout from Erv Wilson's generalized keyboard parameters: `Period`, `Generator`, `Size` (snapped to a valid MOS size), `Offset`, and a `Lock to tuning` toggle that pins the period to the tuning's note count. Every change applies live; invalid combinations are skipped, keeping the last valid layout. Both pages always open showing the active layout's values, and when the current layout is not Gral-derived the `Gral` page is seeded from the current tuning's note count.
+- `Steps` lets you define a layout directly by its two step sizes: `Across` (one hex to the right) and `Dn-Left` (one hex down-left). Changes apply to the board live as you turn each spinner, like the Gral editor.
 - `Save As...` names the current layout into your layout library.
 - The factory layout list for the current tuning, then `Mirror Ver.` / `Mirror Hor.` / `Rotate`, then your named user layouts.
 
 Changing layout remaps button pitches. The screen orientation may also change to match the selected layout.
 
-#### Layout Creator > Color
+#### Layouts > More > Color
 
-- `Degrees` lists every scale degree with its current color as a hex code. Selecting one opens an editor with `Hue` / `Sat` / `Val` spinners that preview live on the board; `Done` keeps the color. Editing switches the color mode to `Custom`.
-- `Gral` generates color groups from the generator chain (using the parameters set in Layout > Gral): group 0 is the nominal "white key" scale and the remaining degrees are tiered like accidentals. Each group's color can then be edited the same way.
-
-#### Root Key and Root Frequency
-
-- `Root Key` picks which physical button is the first scale degree. Press the key you want on the board (it blinks white while everything else dims), or turn the knob; click to confirm, or press a side command button to cancel.
-- `Root Freq` opens a settings page with `Hz` and `+0.01 Hz` spinners that retune the board live (default `261.63`, middle C).
+- `Degrees` lists every scale degree with its current color as a hex code. Selecting one opens an editor with `Hue` / `Sat` / `Val` spinners that preview live on the board; `Done` keeps the color. Editing switches the color mode to `Custom`. (The per-group colors live on the `Layouts` > `Gral` page.)
 
 ### Scales
 
 Use this page to constrain the playable notes.
 
 - `Create` > `Degrees` toggles each scale degree on or off, re-lighting the board live.
-- `Create` > `Gral` generates the scale from the Gral parameters (period locked to the tuning size): the nominal group becomes the scale.
+- `Create` > `Gral` generates the scale from the Gral parameters set in the `Layouts` > `Gral` editor (period locked to the tuning size): the nominal group becomes the scale.
 - `Create` > `Save As...` names the scale into your scale library.
 - `Scale Lock`, then the factory scale list for the current tuning, then your named user scales.
 
@@ -138,7 +151,7 @@ When `Scale Lock` is enabled, out-of-scale notes stop responding to presses.
 
 ### The Name Editor
 
-Wherever a name is entered (profiles, tunings, layouts, scales), the same editor appears: turn to move the cursor across 14 character cells, click a cell to spin through characters (capitals first, then lowercase in reverse, then symbols), click again to set it and advance. Move past the last cell to reach `OK` (which trims trailing spaces) or `CANCEL`.
+Wherever a name is entered (profiles, layout presets, layouts, scales), the same editor appears: turn to move the cursor across 14 character cells, click a cell to spin through characters (capitals first, then lowercase in reverse, then symbols), click again to set it and advance. Move past the last cell to reach `OK` (which trims trailing spaces) or `CANCEL`.
 
 ### Colors & LEDs
 
@@ -153,7 +166,7 @@ Options include:
 - `Rest Bright`
 - `Dim Bright`
 
-Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, `Diatonic`, and `Custom` (the user-edited degree color table from Layout Creator > Color). Every mode follows the active tuning's cents table, so they work in unequal tunings too. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
+Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, `Diatonic`, and `Custom` (the user-edited degree color table from the `Layouts` editors). Every mode follows the active tuning's cents table, so they work in unequal tunings too. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
 
 `LED Limit` helps prevent power problems by lowering LED output when a bright setting would draw too much current. This matters most in bright modes such as `Filament` and `Diatonic`. `Off` leaves the LEDs uncapped and can cause resets at extreme brightness. The numbered limits use hardware-specific calibration tables for `V1.1` and `V1.2` boards. The factory default is `500 mA` (the USB 2.0 budget): on ordinary computer USB ports, higher budgets let the LED draw put audible ripple on the audio outputs and can sag the supply into a reset once the buzzer joins in. Raise the limit only on a verified supply such as a wall charger.
 

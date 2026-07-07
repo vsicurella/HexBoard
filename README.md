@@ -7,8 +7,8 @@ HexBoard is a hexagonal MIDI controller and instrument built around the RP2040. 
 - microtonal and isomorphic layouts
 - an onboard synth with mono, polyphonic, and arpeggiated playback
 - an OLED menu system for tuning, layout, color, MIDI, synth, and profile management
-- an on-device Layout Creator: build equal temperaments from any period (ratio or cents), derive layouts and key colors from Erv Wilson's generalized-keyboard ("Gral") parameters or enter step vectors directly, edit per-degree colors with live LED preview, and anchor everything to a chosen root key and root frequency
-- named user libraries for tunings, layouts, and scales, named profile slots, and SysEx upload of tuning tables (with a host tool that converts Scala `.scl` files)
+- an on-device `Layouts` designer: a combined Gral editor that builds equal temperaments from any period (ratio or cents) together with layouts and key colors from Erv Wilson's generalized-keyboard ("Gral") parameters, with live LED preview, savable one-click layout presets (tuning + layout + colors), step-vector and per-degree color detail editors, and a chosen root key and root frequency
+- named user libraries for tunings, layouts, scales, and layout presets, named profile slots, and SysEx upload of tuning tables (with a host tool that converts Scala `.scl` files)
 
 This is the `vitos-mods` personal branch of the HexBoard firmware. Its firmware versions carry a `-vx.<n>` designation (currently `1.3.0-vx.1`) on top of the upstream base version; there is no current intention to merge into the mainline firmware.
 

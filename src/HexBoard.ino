@@ -79,6 +79,7 @@ constexpr byte SCLPIN = 17;
 #define RAM_FUNC(name) name // do nothing on other architectures
 #endif
 #include <cmath>
+#include <new>         // placement new (rebuild GEMSelect option lists in place)
 #include <numeric>     // need that GCD function, son
 #include <string>      // standard C++ library string classes (use "std::string" to invoke it); these do not cause the memory corruption that Arduino::String does.
 #include <limits>
@@ -116,6 +117,7 @@ struct TuningRec;
 struct LayoutRec;
 struct ColorRec;
 struct ScaleRec;
+struct LayoutPresetRec;
 struct ProfileRecord;
 enum class LibType : uint8_t;
 
@@ -1922,6 +1924,15 @@ struct ColorRec {
   uint8_t groupVal[MAX_COLOR_GROUPS];
 };
 
+// Combined layout preset: one library entry captures the whole
+// tuning + lattice + color picture for one-click recall from the
+// Layouts menu.
+struct LayoutPresetRec {
+  TuningRec tuning;
+  LayoutRec layout;
+  ColorRec colors;
+};
+
 struct ScaleRec {
   char name[NAME_FIELD_LEN];
   uint8_t mask[11];  // 87 degree bits
@@ -2050,6 +2061,16 @@ void applyScaleRec(const ScaleRec& sc) {
   }
   unpackGralRec(sc.gral, scaleState.gral);
 }
+void capturePresetRec(LayoutPresetRec& p) {
+  captureTuningRec(p.tuning);
+  captureLayoutRec(p.layout);
+  captureColorRec(p.colors);
+}
+void applyPresetRec(const LayoutPresetRec& p) {
+  applyTuningRec(p.tuning);
+  applyLayoutRec(p.layout);
+  applyColorRec(p.colors);
+}
 
 // Snapshot the live musical state into a record (byteSettings and
 // profile name are managed by the caller).
@@ -2077,14 +2098,15 @@ void applyMusicalState(const ProfileRecord& r) {
 enum class LibType : uint8_t { Tuning = 0,
                                Layout = 1,
                                Scale = 2,
-                               ColorSet = 3 };
-constexpr uint8_t LIB_TYPE_COUNT = 4;
+                               ColorSet = 3,
+                               Preset = 4 };
+constexpr uint8_t LIB_TYPE_COUNT = 5;
 constexpr uint8_t LIB_MAX_ENTRIES = 32;
 constexpr uint8_t LIB_FILE_VERSION = 1;
 
 struct LibEntryHeader {
   char magic[2];         // "HX"
-  char type;             // 'T', 'L', 'S', 'C'
+  char type;             // 'T', 'L', 'S', 'C', 'P'
   uint8_t version;       // LIB_FILE_VERSION
   uint32_t crc32;        // CRC of name + payload
   uint32_t payloadSize;  // sizeof the Rec that follows the name
@@ -2095,7 +2117,7 @@ struct LibIndexEntry {
   char name[NAME_FIELD_LEN];
 };
 LibIndexEntry libIndex[LIB_TYPE_COUNT][LIB_MAX_ENTRIES];
-uint8_t libCount[LIB_TYPE_COUNT] = { 0, 0, 0, 0 };
+uint8_t libCount[LIB_TYPE_COUNT] = { 0, 0, 0, 0, 0 };
 
 // Scratch payload shared by save/load/upload paths (one at a time).
 union LibPayload {
@@ -2103,6 +2125,7 @@ union LibPayload {
   LayoutRec layout;
   ScaleRec scale;
   ColorRec colors;
+  LayoutPresetRec preset;
 };
 LibPayload libScratch;
 
@@ -7799,6 +7822,7 @@ void setupFileSystem() {
     LittleFS.mkdir("/lib/l");  // user layouts
     LittleFS.mkdir("/lib/s");  // user scales
     LittleFS.mkdir("/lib/c");  // user color sets
+    LittleFS.mkdir("/lib/p");  // combined layout presets
   }
 }
 
@@ -7943,10 +7967,11 @@ void load_profiles() {
 }
 
 // --------------------------------------------------------
-// Named user libraries: /lib/<t|l|s|c>/NN.dat
+// Named user libraries: /lib/<t|l|s|c|p>/NN.dat
 // --------------------------------------------------------
-// Standalone user-saved tunings, layouts, scales, and color sets
-// that appear in the menus alongside the factory presets. Each file
+// Standalone user-saved tunings, layouts, scales, color sets, and
+// combined layout presets (tuning + layout + colors) that appear in
+// the menus alongside the factory presets. Each file
 // is a LibEntryHeader + a 16-byte display name + one serialized Rec.
 // Numbered filenames are used because display names may contain
 // characters that are not filesystem-safe. SysEx uploads (see
@@ -7957,6 +7982,7 @@ const char* libDirOf(LibType t) {
     case LibType::Tuning: return "/lib/t";
     case LibType::Layout: return "/lib/l";
     case LibType::Scale: return "/lib/s";
+    case LibType::Preset: return "/lib/p";
     default: return "/lib/c";
   }
 }
@@ -7965,6 +7991,7 @@ char libTypeCharOf(LibType t) {
     case LibType::Tuning: return 'T';
     case LibType::Layout: return 'L';
     case LibType::Scale: return 'S';
+    case LibType::Preset: return 'P';
     default: return 'C';
   }
 }
@@ -7973,6 +8000,7 @@ size_t libPayloadSizeOf(LibType t) {
     case LibType::Tuning: return sizeof(TuningRec);
     case LibType::Layout: return sizeof(LayoutRec);
     case LibType::Scale: return sizeof(ScaleRec);
+    case LibType::Preset: return sizeof(LayoutPresetRec);
     default: return sizeof(ColorRec);
   }
 }
@@ -8056,6 +8084,7 @@ bool loadLibraryEntry(LibType t, uint8_t index) {
     case LibType::Tuning: applyTuningRec(libScratch.tuning); break;
     case LibType::Layout: applyLayoutRec(libScratch.layout); break;
     case LibType::Scale: applyScaleRec(libScratch.scale); break;
+    case LibType::Preset: applyPresetRec(libScratch.preset); break;
     default: applyColorRec(libScratch.colors); break;
   }
   markSettingsDirty();
@@ -8140,6 +8169,7 @@ bool saveLibraryEntry(LibType t, const char* name) {
     case LibType::Tuning: captureTuningRec(libScratch.tuning); break;
     case LibType::Layout: captureLayoutRec(libScratch.layout); break;
     case LibType::Scale: captureScaleRec(libScratch.scale); break;
+    case LibType::Preset: capturePresetRec(libScratch.preset); break;
     default: captureColorRec(libScratch.colors); break;
   }
   return commitLibraryEntry(t, name);
@@ -8414,6 +8444,7 @@ void setActiveProfile(uint8_t profileIndex) {
     settingsDirty = false;
     return;
   }
+  clearLoadedPreset();
   // Switching profiles swaps the backing array that the runtime reads
   // from; syncSettingsToRuntime() then applies the record's musical state.
   activeProfileIndex = profileIndex;
@@ -9053,28 +9084,28 @@ void drawPlayedNotesOverlay() {
     The second parameter is the destination page when that item is selected.
   */
 GEMPage menuPageMain("HexBoard MIDI Controller");
-// Layout Creator tree: tuning, layout, color, and root controls live
-// under one submenu; Scales gains a Create branch of its own.
-GEMPage menuPageLayoutCreator("Layout Creator", menuPageMain);
-GEMItem menuGotoLayoutCreator("Layout Creator", menuPageLayoutCreator);
-GEMPage menuPageTuning("Tuning", menuPageLayoutCreator);
+// Layouts tree: the top page shows the current state, the combined
+// Gral editor, preset save/delete/recall, and the root controls; the
+// detail pages (Tuning / Layout / Color) live under More...; Scales
+// gains a Create branch of its own.
+GEMPage menuPageLayoutCreator("Layouts", menuPageMain);
+GEMItem menuGotoLayoutCreator("Layouts", menuPageLayoutCreator);
+GEMPage menuPageGralCombo("Gral", menuPageLayoutCreator);
+GEMItem menuGotoGralCombo("Gral", menuPageGralCombo);
+GEMPage menuPageLayoutMore("More", menuPageLayoutCreator);
+GEMItem menuGotoLayoutMore("More...", menuPageLayoutMore);
+GEMPage menuPageTuning("Tuning", menuPageLayoutMore);
 GEMItem menuGotoTuning("Tuning", menuPageTuning);
-GEMPage menuPageTuningCreate("Create Tuning", menuPageTuning);
-GEMItem menuGotoTuningCreate("Create", menuPageTuningCreate);
 GEMPage menuPageRootFreq("Root Frequency", menuPageLayoutCreator);
-GEMPage menuPageLayout("Layout", menuPageLayoutCreator);
+GEMPage menuPageLayout("Layout", menuPageLayoutMore);
 GEMItem menuGotoLayout("Layout", menuPageLayout);
 GEMPage menuPageLayoutSteps("Steps", menuPageLayout);
 GEMItem menuGotoLayoutSteps("Steps", menuPageLayoutSteps);
-GEMPage menuPageLayoutGral("Gral", menuPageLayout);
-GEMItem menuGotoLayoutGral("Gral", menuPageLayoutGral);
-GEMPage menuPageLCColor("Color", menuPageLayoutCreator);
+GEMPage menuPageLCColor("Color", menuPageLayoutMore);
 GEMItem menuGotoLCColor("Color", menuPageLCColor);
 GEMPage menuPageColorDegrees("Degrees", menuPageLCColor);
 GEMItem menuGotoColorDegrees("Degrees", menuPageColorDegrees);
 GEMPage menuPageColorEdit("Edit Color", menuPageColorDegrees);
-GEMPage menuPageColorGral("Gral", menuPageLCColor);
-GEMItem menuGotoColorGral("Gral", menuPageColorGral);
 GEMPage menuPageScales("Scales", menuPageMain);
 GEMItem menuGotoScales("Scales", menuPageScales);
 GEMPage menuPageScaleCreate("Create", menuPageScales);
@@ -9084,7 +9115,7 @@ GEMItem menuGotoScaleDegrees("Degrees", menuPageScaleDegrees);
 GEMPage menuPageScaleGral("Gral", menuPageScaleCreate);
 GEMItem menuGotoScaleGral("Gral", menuPageScaleGral);
 // Global LED settings stay top-level (performance controls); the
-// per-degree palette editing lives in Layout Creator > Color.
+// per-degree palette editing lives in Layouts > More > Color.
 GEMPage menuPageColors("Colors & LEDs", menuPageMain);
 GEMItem menuGotoColors("Colors & LEDs", menuPageColors);
 GEMPage menuPageSynth("Synth Options", menuPageMain);
@@ -10745,6 +10776,7 @@ void syncSettingsToRuntime() {
   // Now *apply* them to the engine/UI:
   refreshMenuChoicesForCurrentTuning();
   rebuildRuntimeStateFromCurrentSelection();
+  refreshLayoutCreatorLabels();  // sync the Layouts labels and Gral combo widgets
   if (programChange > 0) {
     sendProgramChange();
   }
@@ -10890,6 +10922,7 @@ void changeTuning(GEMCallbackData callbackData) {
     current.tuningIndex = selection;
     current.layoutIndex = current.layoutsBegin();  // reset layout to first in list
     current.scaleIndex = 0;                        // reset scale to "no scale"
+    clearLoadedPreset();
     loadFactoryTuning(selection);
     const layoutDef& L = layoutOptions[current.layoutIndex];
     layoutState.setSteps(L.name, L.acrossSteps, L.dnLeftSteps, L.isPortrait);
@@ -10919,6 +10952,10 @@ char lcRootKeyLabel[20];
 char lcRootFreqLabel[22];
 GEMItem menuItemLcTuningNow(lcTuningLabel);
 GEMItem menuItemLcLayoutNow(lcLayoutLabel);
+// The Tuning and Layout detail pages keep their own "Now:" headers
+// (a GEMItem may belong to only one page); these share the buffers.
+GEMItem menuItemTuningNowDetail(lcTuningLabel);
+GEMItem menuItemLayoutNowDetail(lcLayoutLabel);
 void refreshLayoutCreatorLabels() {
   snprintf(lcTuningLabel, sizeof(lcTuningLabel), "Now: %s", tuningState.name.c_str());
   snprintf(lcLayoutLabel, sizeof(lcLayoutLabel), "Now: %s", layoutState.name.c_str());
@@ -10926,7 +10963,7 @@ void refreshLayoutCreatorLabels() {
   long hz100 = lroundf(performState.rootFrequencyHz * 100.0f);
   snprintf(lcRootFreqLabel, sizeof(lcRootFreqLabel), "Root: %ld.%02ld Hz", hz100 / 100, labs(hz100) % 100);
   syncRootFreqEditFields();
-  syncLayoutEditSpinners();
+  syncGralComboWidgets();
 }
 
 // ---- root key (physical hex capture) and root frequency ----
@@ -10969,8 +11006,11 @@ GEMItem menuItemRootFine("+0.01 Hz", rootFreqFineEdit, spinnerFineHundredths, ro
 GEMItem menuItemRootFreq(lcRootFreqLabel, menuPageRootFreq);
 
 /*
-    Tuning creation page (equal temperament from period + divisions):
-    a normal GEM page whose fields hide/show with the period mode.
+    Combined Gral editor page: the equal-temperament fields (period
+    entered as a ratio or in cents, hiding/showing with the mode,
+    plus the divisions) live together with the Gral lattice fields
+    (generator / naturals / offset) and the group colors. Every
+    change applies to the board live.
   */
 byte createPeriodMode = 0;  // 0 = ratio, 1 = cents
 SelectOptionByte optionBytePeriodMode[] = { { "Ratio", 0 }, { "Cents", 1 } };
@@ -11004,22 +11044,103 @@ void defaultCreateTuningName(char* out, size_t len) {
     snprintf(out, len, "%ded%ldc", createNotesEdit, lroundf(tuningCreatePeriodCents()));
   }
 }
-void tuningCreateOnChange();  // applies the tuning live; defined after the items
+void gralComboOnChange();  // applies tuning + layout + colors live; defined after the items
 const GEMSpinnerBoundariesInt spinnerBoundariesRatioPart = { 1, 1, 9999 };
 const GEMSpinnerBoundariesInt spinnerBoundariesCentsWhole = { 1, 1, 4800 };
 const GEMSpinnerBoundariesInt spinnerBoundariesNotes = { 1, 1, MAX_SCALE_DIVISIONS };
 GEMSpinner spinnerRatioPart(spinnerBoundariesRatioPart);
 GEMSpinner spinnerCentsWhole(spinnerBoundariesCentsWhole);
 GEMSpinner spinnerNotes(spinnerBoundariesNotes);
-GEMItem menuItemPeriodMode("Mode", createPeriodMode, selectPeriodMode, tuningCreateOnChange);
-GEMItem menuItemCreateNumer("Numer", createNumerEdit, spinnerRatioPart, tuningCreateOnChange);
-GEMItem menuItemCreateDenom("Denom", createDenomEdit, spinnerRatioPart, tuningCreateOnChange);
-GEMItem menuItemCreateCents("Cents", createCentsEdit, spinnerCentsWhole, tuningCreateOnChange);
-GEMItem menuItemCreateFine("+0.01 c", createCentsFineEdit, spinnerFineHundredths, tuningCreateOnChange);
-GEMItem menuItemCreateNotes("Notes", createNotesEdit, spinnerNotes, tuningCreateOnChange);
-// Every field change applies the equal temperament to the board
-// immediately (the Save item only stores it as a named preset).
-void tuningCreateOnChange() {
+GEMItem menuItemPeriodMode("T. Period", createPeriodMode, selectPeriodMode, gralComboOnChange);
+GEMItem menuItemCreateNumer("Numer", createNumerEdit, spinnerRatioPart, gralComboOnChange);
+GEMItem menuItemCreateDenom("Denom", createDenomEdit, spinnerRatioPart, gralComboOnChange);
+GEMItem menuItemCreateCents("Cents", createCentsEdit, spinnerCentsWhole, gralComboOnChange);
+GEMItem menuItemCreateFine("Fine", createCentsFineEdit, spinnerFineHundredths, gralComboOnChange);
+// "L. Period": the tuning divisions double as the Gral layout period.
+GEMItem menuItemCreateNotes("L. Period", createNotesEdit, spinnerNotes, gralComboOnChange);
+
+// ---- Gral lattice fields of the combined editor ----
+int gralGeneratorEdit = 7;
+int gralSizeEdit = 7;
+int gralOffsetEdit = 0;
+const GEMSpinnerBoundariesInt spinnerBoundariesGralGenerator = { 1, 1, MAX_SCALE_DIVISIONS - 1 };
+const GEMSpinnerBoundariesInt spinnerBoundariesGralOffset = { 1, 0, MAX_SCALE_DIVISIONS - 1 };
+GEMSpinner spinnerGralGenerator(spinnerBoundariesGralGenerator);
+GEMSpinner spinnerGralOffset(spinnerBoundariesGralOffset);
+// "Naturals" only offers the valid MOS sizes for the current
+// period/generator pair; the option list is rebuilt in place with
+// placement new whenever either of those changes.
+SelectOptionInt naturalsOptions[gral::GRAL_MAX_ENTRIES];
+char naturalsOptionLabels[gral::GRAL_MAX_ENTRIES][6];
+GEMSelect selectGralNaturals(1, naturalsOptions);
+GEMItem menuItemGralGenerator("Generator", gralGeneratorEdit, spinnerGralGenerator, gralComboOnChange);
+GEMItem menuItemGralNaturals("Naturals", gralSizeEdit, selectGralNaturals, gralComboOnChange);
+GEMItem menuItemGralOffset("Offset", gralOffsetEdit, spinnerGralOffset, gralComboOnChange);
+GEMItem menuItemGralColorsSeparator("---Colors---");
+
+// Nearest value to g that is coprime with period (searching outward
+// +-1, +-2, ... and preferring the larger candidate on ties), so the
+// generator chain always visits every degree.
+int nearestCoprime(int period, int g) {
+  if (period <= 2) return 1;
+  if (g < 1) g = 1;
+  if (g > period - 1) g = period - 1;
+  if (gral::isCoprime(period, g)) return g;
+  for (int d = 1; d < period; d++) {
+    if (g + d <= period - 1 && gral::isCoprime(period, g + d)) return g + d;
+    if (g - d >= 1 && gral::isCoprime(period, g - d)) return g - d;
+  }
+  return 1;
+}
+void rebuildNaturalsSelect(int period, int generator) {
+  // Skip redundant rebuilds: this runs from every combo-page detent,
+  // including while the Naturals select itself is open in edit mode,
+  // where replacing the object GEM is iterating would be unsound.
+  static int builtPeriod = -1, builtGenerator = -1;
+  if (period == builtPeriod && generator == builtGenerator) return;
+  builtPeriod = period;
+  builtGenerator = generator;
+  gral::MosInfo info;
+  byte count = 0;
+  if (gral::mosProperties(period, generator, info)) {
+    for (uint8_t i = 0; i < info.count; i++) {
+      snprintf(naturalsOptionLabels[count], sizeof(naturalsOptionLabels[count]), "%d", info.sizes[i]);
+      naturalsOptions[count] = { naturalsOptionLabels[count], info.sizes[i] };
+      count++;
+    }
+  }
+  if (count == 0) {  // degenerate pair: keep the current value selectable
+    snprintf(naturalsOptionLabels[0], sizeof(naturalsOptionLabels[0]), "%d", gralSizeEdit);
+    naturalsOptions[0] = { naturalsOptionLabels[0], gralSizeEdit };
+    count = 1;
+  }
+  new (&selectGralNaturals) GEMSelect(count, naturalsOptions);
+}
+// Every field change applies the tuning, the Gral layout, and the
+// recalculated group colors to the board immediately (Save... on the
+// Layouts page stores the whole picture as a named preset).
+/*
+    GEM's GEMPage::showMenuItem() resets a page's selection to its
+    first item whenever any item is shown on a page with a Back link.
+    The live-apply chain below hides/shows the ratio-vs-cents fields
+    and the group color items, so without this the cursor jumps to
+    "T. Period" mid-edit. Remember the selected item, restore by
+    pointer after the visibility updates.
+  */
+void keepGralComboSelection(GEMItem* selected) {
+  if (selected == nullptr) return;
+  for (byte i = 0; i < menuPageGralCombo.getItemsCount(); i++) {
+    if (menuPageGralCombo.getMenuItem(i) == selected) {
+      menuPageGralCombo.setCurrentMenuItemIndex(i);
+      return;
+    }
+  }
+}
+void gralComboOnChange() {
+  static bool applying = false;  // the refresh chain must not re-enter
+  if (applying) return;
+  applying = true;
+  GEMItem* comboSelected = menuPageGralCombo.getCurrentMenuItem();
   bool ratioMode = (createPeriodMode == 0);
   menuItemCreateNumer.hide(!ratioMode);
   menuItemCreateDenom.hide(!ratioMode);
@@ -11028,10 +11149,39 @@ void tuningCreateOnChange() {
   long c100 = lroundf(tuningCreatePeriodCents() * 100.0f);
   snprintf(periodEquivLabel, sizeof(periodEquivLabel), "= %ld.%02ld c", c100 / 100, labs(c100) % 100);
   float cents = tuningCreatePeriodCents();
-  if (cents < 1.0f) return;  // degenerate period; keep the current tuning
+  if (cents < 1.0f) {  // degenerate period; keep the current tuning
+    keepGralComboSelection(comboSelected);
+    applying = false;
+    return;
+  }
   char name[NAME_MAX + 1];
   defaultCreateTuningName(name, sizeof(name));
   tuningState.setEqualPeriod(name, createNotesEdit, cents);
+  if (createNotesEdit >= 2) {
+    GralParams p;
+    p.period = (int16_t)createNotesEdit;
+    gralGeneratorEdit = nearestCoprime(p.period, gralGeneratorEdit);
+    p.generator = (int16_t)gralGeneratorEdit;
+    if (gralOffsetEdit < 0) gralOffsetEdit = 0;
+    if (gralOffsetEdit > p.period - 1) gralOffsetEdit = p.period - 1;
+    p.offset = (int16_t)gralOffsetEdit;
+    p.lockToTuning = true;
+    rebuildNaturalsSelect(p.period, p.generator);
+    gral::MosInfo info;
+    if (gral::mosProperties(p.period, p.generator, info)) {
+      p.size = gral::snapSize(info, gralSizeEdit);
+      gralSizeEdit = p.size;
+      layoutState.setFromGral(p);
+      // regenerate the automatic degree groups and their colors, and
+      // switch to the custom color table so the board shows them
+      if (colorState.fillFromGral(p, tuningState.degrees)) {
+        colorMode = CUSTOM_COLOR_MODE;
+        settings[static_cast<uint8_t>(SettingKey::ColorMode)] = colorMode;
+        setLEDcolorCodes();
+        lightUpLEDs();
+      }
+    }
+  }
   if (!(scaleState.gral.valid && scaleState.gral.lockToTuning)) {
     scaleState.setAll();  // Gral-locked scales are re-derived instead
   }
@@ -11041,45 +11191,84 @@ void tuningCreateOnChange() {
   refreshLayoutCreatorLabels();
   refreshColorDegreeLabels();
   refreshScaleDegreeLabels();
+  keepGralComboSelection(comboSelected);
+  applying = false;
 }
 // live per-detent previews while a field is being edited
 void previewCreateMode(GEMPreviewCallbackData previewData) {
   createPeriodMode = previewData.previewValByte;
-  tuningCreateOnChange();
+  gralComboOnChange();
 }
 void previewCreateNumer(GEMPreviewCallbackData previewData) {
   createNumerEdit = previewData.previewValInt;
-  tuningCreateOnChange();
+  gralComboOnChange();
 }
 void previewCreateDenom(GEMPreviewCallbackData previewData) {
   createDenomEdit = previewData.previewValInt;
-  tuningCreateOnChange();
+  gralComboOnChange();
 }
 void previewCreateCents(GEMPreviewCallbackData previewData) {
   createCentsEdit = previewData.previewValInt;
-  tuningCreateOnChange();
+  gralComboOnChange();
 }
 void previewCreateFine(GEMPreviewCallbackData previewData) {
   createCentsFineEdit = previewData.previewValInt;
-  tuningCreateOnChange();
+  gralComboOnChange();
 }
 void previewCreateNotes(GEMPreviewCallbackData previewData) {
   createNotesEdit = previewData.previewValInt;
-  tuningCreateOnChange();
+  gralComboOnChange();
 }
-void tuningSaveAsNamed(bool accepted, const char* name) {
-  if (!accepted || name[0] == '\0') return;
-  tuningState.name = name;
-  saveLibraryEntry(LibType::Tuning, name);
-  refreshUserLibraryMenuItems();
-  refreshLayoutCreatorLabels();
+void previewGralGenerator(GEMPreviewCallbackData previewData) {
+  gralGeneratorEdit = previewData.previewValInt;
+  gralComboOnChange();
 }
-void openTuningSaveAs() {
-  tuningCreateOnChange();  // make sure the current fields are applied
-  openNameEditor("Name Tuning", tuningState.name.c_str(), tuningSaveAsNamed);
+void previewGralNaturals(GEMPreviewCallbackData previewData) {
+  gralSizeEdit = previewData.previewValInt;
+  gralComboOnChange();
 }
-GEMItem menuItemTuningCreateGo("Save...", openTuningSaveAs);
+void previewGralOffset(GEMPreviewCallbackData previewData) {
+  gralOffsetEdit = previewData.previewValInt;
+  gralComboOnChange();
+}
 GEMItem menuItemTuningSeparator("--------------");
+
+// ---- combined layout presets (tuning + layout + colors) ----
+int loadedPresetIndex = -1;  // which /lib/p entry is on the board
+// Any path that replaces the board's tuning/layout outside the preset
+// system must call this so the top-page Delete can't destroy a preset
+// the board no longer reflects. (Function calls are prototype-hoisted,
+// so earlier-defined callbacks like changeTuning may call it.)
+void clearLoadedPreset() {
+  loadedPresetIndex = -1;
+}
+void presetSaveNamed(bool accepted, const char* name) {
+  if (!accepted || name[0] == '\0') return;
+  if (!saveLibraryEntry(LibType::Preset, name)) return;
+  loadedPresetIndex = -1;  // find the saved entry's index by name
+  for (uint8_t i = 0; i < libraryCount(LibType::Preset); i++) {
+    if (strncmp(libraryEntryName(LibType::Preset, i), name, NAME_FIELD_LEN) == 0) {
+      loadedPresetIndex = i;
+      break;
+    }
+  }
+  refreshUserLibraryMenuItems();
+}
+void openPresetSaveAs() {
+  openNameEditor("Name Preset", tuningState.name.c_str(), presetSaveNamed);
+}
+GEMItem menuItemPresetSave("Save...", openPresetSaveAs);
+void deleteLoadedPreset() {
+  if (loadedPresetIndex < 0) {
+    sendToLog("Layouts: no preset loaded; nothing to delete.");
+    return;
+  }
+  deleteLibraryEntry(LibType::Preset, (uint8_t)loadedPresetIndex);
+  loadedPresetIndex = -1;
+  refreshUserLibraryMenuItems();
+}
+GEMItem menuItemPresetDelete("Delete", deleteLoadedPreset);
+GEMItem menuItemPresetSeparator("--------------");
 
 // ---- layout by steps ----
 int layoutStepsAcrossEdit = 2;
@@ -11115,91 +11304,54 @@ void openLayoutSaveAs() {
 }
 GEMItem menuItemLayoutSaveAs("Save As...", openLayoutSaveAs);
 
-// ---- layout from Gral parameters ----
-int gralPeriodEdit = 12;
-int gralGeneratorEdit = 7;
-int gralSizeEdit = 7;
-int gralOffsetEdit = 1;
-bool gralLockEdit = true;  // keep the Gral period equal to the tuning size
-const GEMSpinnerBoundariesInt spinnerBoundariesGralPeriod = { 1, 2, MAX_SCALE_DIVISIONS };
-const GEMSpinnerBoundariesInt spinnerBoundariesGralValue = { 1, 0, MAX_SCALE_DIVISIONS };
-GEMSpinner spinnerGralPeriod(spinnerBoundariesGralPeriod);
-GEMSpinner spinnerGralValue(spinnerBoundariesGralValue);
-GEMItem menuItemGralPeriod("Period", gralPeriodEdit, spinnerGralPeriod);
-GEMItem menuItemGralGenerator("Generator", gralGeneratorEdit, spinnerGralValue);
-GEMItem menuItemGralSize("Size", gralSizeEdit, spinnerGralValue);
-GEMItem menuItemGralOffset("Offset", gralOffsetEdit, spinnerGralValue);
-GEMItem menuItemGralLock("Lock to tuning", gralLockEdit, gralLockToggled);
-bool resolveGralEdit(GralParams& p) {
-  p.period = gralLockEdit ? (int16_t)tuningState.degrees : (int16_t)gralPeriodEdit;
-  if (gralLockEdit) gralPeriodEdit = p.period;
-  p.generator = (int16_t)gralGeneratorEdit;
-  p.offset = (int16_t)gralOffsetEdit;
-  p.lockToTuning = gralLockEdit;
-  gral::MosInfo info;
-  if (!gral::mosProperties(p.period, p.generator, info)) return false;
-  p.size = gral::snapSize(info, gralSizeEdit);  // snap to a valid MOS size
-  gralSizeEdit = p.size;
-  return true;
-}
-void applyGralLayoutMenu() {
-  GralParams p;
-  if (!resolveGralEdit(p) || !layoutState.setFromGral(p)) {
-    sendToLog("Gral layout: invalid period/generator combination.");
-    return;
-  }
-  updateLayoutAndRotate();
-  markSettingsDirty();
-  refreshLayoutCreatorLabels();
-}
-void previewGralPeriod(GEMPreviewCallbackData previewData) {
-  gralPeriodEdit = previewData.previewValInt;
-  applyGralLayoutMenu();
-}
-void previewGralGenerator(GEMPreviewCallbackData previewData) {
-  gralGeneratorEdit = previewData.previewValInt;
-  applyGralLayoutMenu();
-}
-void previewGralSize(GEMPreviewCallbackData previewData) {
-  gralSizeEdit = previewData.previewValInt;
-  applyGralLayoutMenu();
-}
-void previewGralOffset(GEMPreviewCallbackData previewData) {
-  gralOffsetEdit = previewData.previewValInt;
-  applyGralLayoutMenu();
-}
-void gralLockToggled() {
-  applyGralLayoutMenu();
-}
-
 /*
-    Keep the Steps and Gral editor spinners in step with the active
-    layout. When the layout is not Gral-derived, seed the Gral page
-    from the current tuning instead of leaving stale defaults (e.g.
-    a 12-EDO period after switching to 10edo), clamping the other
-    parameters to values valid for that period.
+    Keep the Steps spinners and the combined Gral editor's widgets in
+    step with the active state. The tuning fields reflect the live
+    tuning (without clobbering an equivalent ratio the user typed);
+    the lattice fields come from the layout's Gral parameters when
+    valid, otherwise the current values are clamped/snapped to fit
+    the tuning's period.
   */
-void syncLayoutEditSpinners() {
+void syncGralComboWidgets() {
   layoutStepsAcrossEdit = layoutState.acrossSteps;
   layoutStepsDnLeftEdit = layoutState.dnLeftSteps;
+  createNotesEdit = tuningState.degrees;
+  if (tuningState.isEqual) {
+    // reflect the period in the cents fields unless the current
+    // fields already evaluate to the same period
+    float target = tuningState.periodCents;
+    if (fabsf(tuningCreatePeriodCents() - target) > 0.005f) {
+      createPeriodMode = 1;
+      long t100 = lroundf(target * 100.0f);
+      createCentsEdit = (int)(t100 / 100);
+      createCentsFineEdit = (int)(labs(t100) % 100);
+    }
+  }
   const GralParams& g = layoutState.gral;
   if (g.valid) {
-    gralPeriodEdit = g.period;
     gralGeneratorEdit = g.generator;
     gralSizeEdit = g.size;
     gralOffsetEdit = g.offset;
-    gralLockEdit = g.lockToTuning;
-    return;
+    rebuildNaturalsSelect(g.period, g.generator);
+  } else {
+    int period = (createNotesEdit >= 2) ? createNotesEdit : 2;
+    gralGeneratorEdit = nearestCoprime(period, gralGeneratorEdit);
+    gral::MosInfo info;
+    if (gral::mosProperties(period, gralGeneratorEdit, info)) {
+      gralSizeEdit = gral::snapSize(info, gralSizeEdit);
+    }
+    if (gralOffsetEdit > period - 1) gralOffsetEdit = period - 1;
+    if (gralOffsetEdit < 0) gralOffsetEdit = 0;
+    rebuildNaturalsSelect(period, gralGeneratorEdit);
   }
-  gralPeriodEdit = tuningState.degrees;
-  if (gralGeneratorEdit >= gralPeriodEdit) gralGeneratorEdit = gralPeriodEdit - 1;
-  if (gralGeneratorEdit < 1) gralGeneratorEdit = 1;
-  gral::MosInfo info;
-  if (gral::mosProperties(gralPeriodEdit, gralGeneratorEdit, info)) {
-    gralSizeEdit = gral::snapSize(info, gralSizeEdit);
-  }
-  if (gralOffsetEdit >= gralSizeEdit) gralOffsetEdit = gralSizeEdit - 1;
-  if (gralOffsetEdit < 0) gralOffsetEdit = 0;
+  // ratio/cents visibility and the equivalence label
+  bool ratioMode = (createPeriodMode == 0);
+  menuItemCreateNumer.hide(!ratioMode);
+  menuItemCreateDenom.hide(!ratioMode);
+  menuItemCreateCents.hide(ratioMode);
+  menuItemCreateFine.hide(ratioMode);
+  long c100 = lroundf(tuningCreatePeriodCents() * 100.0f);
+  snprintf(periodEquivLabel, sizeof(periodEquivLabel), "= %ld.%02ld c", c100 / 100, labs(c100) % 100);
 }
 
 /*
@@ -11224,11 +11376,11 @@ void regenerateLockedGralState() {
   };
   GralParams p = layoutState.gral;
   if (refit(p) && layoutState.setFromGral(p)) {
-    // keep the Gral page spinners in step with the regenerated layout
-    gralPeriodEdit = p.period;
+    // keep the Gral combo widgets in step with the regenerated layout
     gralGeneratorEdit = p.generator;
     gralSizeEdit = p.size;
     gralOffsetEdit = p.offset;
+    rebuildNaturalsSelect(p.period, p.generator);
   }
   p = colorState.gral;
   if (refit(p)) {
@@ -11266,13 +11418,19 @@ void refreshColorDegreeLabels() {
   for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
     char hexText[10];
     colorToHexText(colorState.groupColor[g], hexText, sizeof(hexText));
-    snprintf(colorGroupLabels[g], sizeof(colorGroupLabels[g]), "Grp %d %s", g, hexText);
+    if (g == 0) {
+      snprintf(colorGroupLabels[g], sizeof(colorGroupLabels[g]), "Naturals %s", hexText);
+    } else {
+      snprintf(colorGroupLabels[g], sizeof(colorGroupLabels[g]), "Group %d %s", g, hexText);
+    }
     menuItemColorGroup[g]->hide(g >= colorState.groupCount);
   }
 }
 void colorEditChanged() {  // live preview on the board
   colorDef c = { (float)colorEditHue, (byte)colorEditSat, (byte)colorEditVal };
   colorMode = CUSTOM_COLOR_MODE;  // editing implies the custom table
+  // mirror into the persisted byte or the mode reverts on reboot
+  settings[static_cast<uint8_t>(SettingKey::ColorMode)] = colorMode;
   if (colorEditGroup >= 0) {
     colorState.setGroupColor((uint8_t)colorEditGroup, c, tuningState.degrees);
   } else {
@@ -11291,7 +11449,7 @@ GEMItem menuItemColorVal("Val", colorEditVal, spinnerColorByte, colorEditChanged
 void colorEditDone() {
   markSettingsDirty();
   refreshColorDegreeLabels();
-  menu.setMenuPageCurrent((colorEditGroup >= 0) ? menuPageColorGral : menuPageColorDegrees);
+  menu.setMenuPageCurrent((colorEditGroup >= 0) ? menuPageGralCombo : menuPageColorDegrees);
   menu.drawMenu();
 }
 GEMItem menuItemColorEditDone("Done", colorEditDone);
@@ -11313,22 +11471,6 @@ void colorGroupSelected(GEMCallbackData callbackData) {
   openColorEditFor(colorState.groupColor[colorEditGroup]);
 }
 
-// Color > Gral: generate groups from an independent Gral context.
-void applyGralColorsMenu() {
-  GralParams p;
-  if (!resolveGralEdit(p) || !colorState.fillFromGral(p, tuningState.degrees)) {
-    sendToLog("Gral colors: generator and period must be coprime.");
-    return;
-  }
-  colorMode = CUSTOM_COLOR_MODE;
-  settings[static_cast<uint8_t>(SettingKey::ColorMode)] = colorMode;
-  setLEDcolorCodes();
-  lightUpLEDs();
-  markSettingsDirty();
-  refreshColorDegreeLabels();
-}
-GEMItem menuItemGralColorApply("Generate", applyGralColorsMenu);
-
 // ---- scale creation ----
 char scaleDegreeLabels[MAX_SCALE_DIVISIONS][12];
 GEMItem* menuItemScaleDegree[MAX_SCALE_DIVISIONS];
@@ -11348,12 +11490,21 @@ void scaleDegreeToggled(GEMCallbackData callbackData) {
   menu.drawMenu();
 }
 void applyGralScaleMenu() {
+  // scales are always tuning-locked; the lattice fields come from the
+  // combined Gral editor, refit against the tuning's period
   GralParams p;
-  if (!resolveGralEdit(p)) {
+  p.period = (int16_t)tuningState.degrees;
+  p.generator = (int16_t)nearestCoprime(p.period, gralGeneratorEdit);
+  p.offset = (int16_t)gralOffsetEdit;
+  if (p.offset < 0) p.offset = 0;
+  if (p.offset > p.period - 1) p.offset = p.period - 1;
+  p.lockToTuning = true;
+  gral::MosInfo info;
+  if (!gral::mosProperties(p.period, p.generator, info)) {
     sendToLog("Gral scale: invalid period/generator combination.");
     return;
   }
-  p.period = (int16_t)tuningState.degrees;  // scales are always tuning-locked
+  p.size = (int16_t)gral::snapSize(info, gralSizeEdit);
   if (!scaleState.setFromGral(p, tuningState.degrees)) {
     sendToLog("Gral scale: generator and period must be coprime.");
     return;
@@ -11379,12 +11530,15 @@ GEMItem menuItemScaleSeparator("--------------");
 GEMItem* menuItemUserTuning[LIB_MAX_ENTRIES];
 GEMItem* menuItemUserLayout[LIB_MAX_ENTRIES];
 GEMItem* menuItemUserScale[LIB_MAX_ENTRIES];
+GEMItem* menuItemUserPreset[LIB_MAX_ENTRIES];
 char userTuningLabels[LIB_MAX_ENTRIES][NAME_FIELD_LEN + 1];
 char userLayoutLabels[LIB_MAX_ENTRIES][NAME_FIELD_LEN + 1];
 char userScaleLabels[LIB_MAX_ENTRIES][NAME_FIELD_LEN + 1];
+char userPresetLabels[LIB_MAX_ENTRIES][NAME_FIELD_LEN + 1];
 
 void userTuningSelected(GEMCallbackData callbackData) {
   if (!loadLibraryEntry(LibType::Tuning, (uint8_t)callbackData.valInt)) return;
+  clearLoadedPreset();
   scaleState.setAll();
   rebuildRuntimeStateFromCurrentSelection();
   refreshLayoutCreatorLabels();
@@ -11394,6 +11548,7 @@ void userTuningSelected(GEMCallbackData callbackData) {
 }
 void userLayoutSelected(GEMCallbackData callbackData) {
   if (!loadLibraryEntry(LibType::Layout, (uint8_t)callbackData.valInt)) return;
+  clearLoadedPreset();
   updateLayoutAndRotate();
   refreshLayoutCreatorLabels();
   menuHome();
@@ -11401,6 +11556,21 @@ void userLayoutSelected(GEMCallbackData callbackData) {
 void userScaleSelected(GEMCallbackData callbackData) {
   if (!loadLibraryEntry(LibType::Scale, (uint8_t)callbackData.valInt)) return;
   applyScale();
+  refreshScaleDegreeLabels();
+  menuHome();
+}
+void userPresetSelected(GEMCallbackData callbackData) {
+  if (!loadLibraryEntry(LibType::Preset, (uint8_t)callbackData.valInt)) return;
+  loadedPresetIndex = callbackData.valInt;
+  scaleState.setAll();  // presets carry no scale; drop the old tuning's mask
+  // records carry their own Gral parameters, so no regeneration --
+  // just rebuild the runtime and sync every label/widget from state
+  rebuildRuntimeStateFromCurrentSelection();
+  colorMode = CUSTOM_COLOR_MODE;  // show the preset's saved colors
+  settings[static_cast<uint8_t>(SettingKey::ColorMode)] = colorMode;
+  setLEDcolorCodes();
+  refreshLayoutCreatorLabels();
+  refreshColorDegreeLabels();
   refreshScaleDegreeLabels();
   menuHome();
 }
@@ -11415,6 +11585,9 @@ void refreshUserLibraryMenuItems() {
     snprintf(userScaleLabels[i], sizeof(userScaleLabels[i]), "%s",
              libraryEntryName(LibType::Scale, i));
     menuItemUserScale[i]->hide(i >= libraryCount(LibType::Scale));
+    snprintf(userPresetLabels[i], sizeof(userPresetLabels[i]), "%s",
+             libraryEntryName(LibType::Preset, i));
+    menuItemUserPreset[i]->hide(i >= libraryCount(LibType::Preset));
   }
 }
 
@@ -11427,7 +11600,7 @@ void createLayoutCreatorMenuItems() {
   }
   for (int g = 0; g < MAX_COLOR_GROUPS; g++) {
     menuItemColorGroup[g] = new GEMItem(colorGroupLabels[g], colorGroupSelected, g);
-    menuPageColorGral.addMenuItem(*menuItemColorGroup[g]);
+    menuPageGralCombo.addMenuItem(*menuItemColorGroup[g]);
   }
   for (uint8_t i = 0; i < LIB_MAX_ENTRIES; i++) {
     menuItemUserTuning[i] = new GEMItem(userTuningLabels[i], userTuningSelected, (int)i);
@@ -11436,12 +11609,15 @@ void createLayoutCreatorMenuItems() {
     menuPageLayout.addMenuItem(*menuItemUserLayout[i]);
     menuItemUserScale[i] = new GEMItem(userScaleLabels[i], userScaleSelected, (int)i);
     menuPageScales.addMenuItem(*menuItemUserScale[i]);
+    menuItemUserPreset[i] = new GEMItem(userPresetLabels[i], userPresetSelected, (int)i);
+    menuPageLayoutCreator.addMenuItem(*menuItemUserPreset[i]);
   }
+  // refreshLayoutCreatorLabels also initializes the combo page's
+  // field visibility and the equivalence label (via the widget sync)
   refreshLayoutCreatorLabels();
   refreshColorDegreeLabels();
   refreshScaleDegreeLabels();
   refreshUserLibraryMenuItems();
-  tuningCreateOnChange();  // initialize field visibility and the equivalence label
 }
 
 /*
@@ -11518,18 +11694,9 @@ void createSynthPresetMenuItems() {
 }
 
 void setupTuningMenuPage() {
-  menuPageLayoutCreator.addMenuItem(menuGotoTuning);
-  menuPageTuning.addMenuItem(menuItemLcTuningNow);
-  menuPageTuning.addMenuItem(menuGotoTuningCreate);
+  menuPageLayoutMore.addMenuItem(menuGotoTuning);
+  menuPageTuning.addMenuItem(menuItemTuningNowDetail);
   menuPageTuning.addMenuItem(menuItemTuningSeparator);
-  addPreviewMenuItem(menuPageTuningCreate, menuItemPeriodMode, previewCreateMode);
-  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateNumer, previewCreateNumer);
-  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateDenom, previewCreateDenom);
-  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateCents, previewCreateCents);
-  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateFine, previewCreateFine);
-  addPreviewMenuItem(menuPageTuningCreate, menuItemCreateNotes, previewCreateNotes);
-  menuPageTuningCreate.addMenuItem(menuItemPeriodEquiv);
-  menuPageTuningCreate.addMenuItem(menuItemTuningCreateGo);
   createTuningMenuItems();
   menuPageTuning.addMenuItem(menuItemToggleDynamicJI);
   menuPageTuning.addMenuItem(menuItemToggleJI_BPM);
@@ -11539,10 +11706,9 @@ void setupTuningMenuPage() {
 }
 
 void setupLayoutMenuPage() {
-  menuPageLayoutCreator.addMenuItem(menuGotoLayout);
-  menuPageLayout.addMenuItem(menuItemLcLayoutNow);
+  menuPageLayoutMore.addMenuItem(menuGotoLayout);
+  menuPageLayout.addMenuItem(menuItemLayoutNowDetail);
   menuPageLayout.addMenuItem(menuGotoLayoutSteps);
-  menuPageLayout.addMenuItem(menuGotoLayoutGral);
   menuPageLayout.addMenuItem(menuItemLayoutSaveAs);
   menuPageLayout.addMenuItem(menuItemLayoutSeparator);
   createLayoutMenuItems();
@@ -11552,29 +11718,46 @@ void setupLayoutMenuPage() {
   // steps entry
   addPreviewMenuItem(menuPageLayoutSteps, menuItemStepsAcross, previewLayoutStepsAcross);
   addPreviewMenuItem(menuPageLayoutSteps, menuItemStepsDnLeft, previewLayoutStepsDnLeft);
-  // Gral entry
-  addPreviewMenuItem(menuPageLayoutGral, menuItemGralPeriod, previewGralPeriod);
-  addPreviewMenuItem(menuPageLayoutGral, menuItemGralGenerator, previewGralGenerator);
-  addPreviewMenuItem(menuPageLayoutGral, menuItemGralSize, previewGralSize);
-  addPreviewMenuItem(menuPageLayoutGral, menuItemGralOffset, previewGralOffset);
-  menuPageLayoutGral.addMenuItem(menuItemGralLock);
+}
+
+// The combined Gral editor: tuning period fields, lattice fields,
+// then the group colors (the group item pool is appended after the
+// separator by createLayoutCreatorMenuItems()).
+void setupGralComboMenuPage() {
+  addPreviewMenuItem(menuPageGralCombo, menuItemPeriodMode, previewCreateMode);
+  addPreviewMenuItem(menuPageGralCombo, menuItemCreateNumer, previewCreateNumer);
+  addPreviewMenuItem(menuPageGralCombo, menuItemCreateDenom, previewCreateDenom);
+  addPreviewMenuItem(menuPageGralCombo, menuItemCreateCents, previewCreateCents);
+  addPreviewMenuItem(menuPageGralCombo, menuItemCreateFine, previewCreateFine);
+  menuPageGralCombo.addMenuItem(menuItemPeriodEquiv);
+  addPreviewMenuItem(menuPageGralCombo, menuItemCreateNotes, previewCreateNotes);
+  addPreviewMenuItem(menuPageGralCombo, menuItemGralGenerator, previewGralGenerator);
+  addPreviewMenuItem(menuPageGralCombo, menuItemGralNaturals, previewGralNaturals);
+  addPreviewMenuItem(menuPageGralCombo, menuItemGralOffset, previewGralOffset);
+  menuPageGralCombo.addMenuItem(menuItemGralColorsSeparator);
 }
 
 void setupLayoutCreatorMenuPage() {
   menuPageMain.addMenuItem(menuGotoLayoutCreator);
+  menuPageLayoutCreator.addMenuItem(menuItemLcTuningNow);
+  menuPageLayoutCreator.addMenuItem(menuItemLcLayoutNow);
+  menuPageLayoutCreator.addMenuItem(menuGotoGralCombo);
+  menuPageLayoutCreator.addMenuItem(menuItemPresetSave);
+  menuPageLayoutCreator.addMenuItem(menuItemPresetDelete);
+  menuPageLayoutCreator.addMenuItem(menuItemRootKey);
+  menuPageLayoutCreator.addMenuItem(menuItemRootFreq);
+  menuPageLayoutCreator.addMenuItem(menuGotoLayoutMore);
+  menuPageLayoutCreator.addMenuItem(menuItemPresetSeparator);
+  // named user presets are appended by createLayoutCreatorMenuItems()
+  setupGralComboMenuPage();
   setupTuningMenuPage();
   setupLayoutMenuPage();
-  menuPageLayoutCreator.addMenuItem(menuGotoLCColor);
+  menuPageLayoutMore.addMenuItem(menuGotoLCColor);
   menuPageLCColor.addMenuItem(menuGotoColorDegrees);
-  menuPageLCColor.addMenuItem(menuGotoColorGral);
-  // the Gral color page reuses the parameters set in Layout > Gral
-  menuPageColorGral.addMenuItem(menuItemGralColorApply);
   menuPageColorEdit.addMenuItem(menuItemColorHue);
   menuPageColorEdit.addMenuItem(menuItemColorSat);
   menuPageColorEdit.addMenuItem(menuItemColorVal);
   menuPageColorEdit.addMenuItem(menuItemColorEditDone);
-  menuPageLayoutCreator.addMenuItem(menuItemRootKey);
-  menuPageLayoutCreator.addMenuItem(menuItemRootFreq);
   menuPageRootFreq.addMenuItem(menuItemRootHz);
   menuPageRootFreq.addMenuItem(menuItemRootFine);
 }

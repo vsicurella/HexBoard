@@ -411,7 +411,7 @@ Each file holds a `ProfileFileHeader` (magic `HXP`, version byte, CRC32 of the r
 
 `CURRENT_SETTINGS_VERSION` is currently `12`, and `PROFILE_COUNT` is `9`. Version `12` deliberately does not migrate the legacy `/settings.dat` (deleted on boot; defaults apply). A bad slot file is regenerated individually. `SETTINGS_SLOT_BYTES` and `PLAYABLE_BUTTON_COUNT` in `@persistenceModel` mirror `NUM_SETTINGS` and `LED_COUNT` (enforced by static_asserts) because the record is defined earlier in the file.
 
-Named user libraries live at `/lib/t` (tunings), `/lib/l` (layouts), `/lib/s` (scales), and `/lib/c` (color sets), up to `LIB_MAX_ENTRIES` (`32`) entries each. A library file is a `LibEntryHeader` (magic `HX`, type char `T/L/S/C`, version, CRC32 of name + payload, payload size) followed by a 16-byte display name and one serialized Rec. Filenames are numbered (`NN.dat`) because display names may contain filesystem-unsafe characters; saving overwrites by display name or takes the next free id. `rebuildLibraryIndex()` caches names for the menus at boot and after any change; payloads load on selection into the shared `libScratch` union. `restore_default_settings()` leaves libraries intact.
+Named user libraries live at `/lib/t` (tunings), `/lib/l` (layouts), `/lib/s` (scales), `/lib/c` (color sets), and `/lib/p` (combined layout presets), up to `LIB_MAX_ENTRIES` (`32`) entries each. A library file is a `LibEntryHeader` (magic `HX`, type char `T/L/S/C/P`, version, CRC32 of name + payload, payload size) followed by a 16-byte display name and one serialized Rec. A layout preset is a `LayoutPresetRec` (`LibType::Preset`): one `TuningRec` + `LayoutRec` + `ColorRec` image saved and re-applied together, so recalling a preset restores the tuning, the lattice vectors, and the color table in one step. Filenames are numbered (`NN.dat`) because display names may contain filesystem-unsafe characters; saving overwrites by display name or takes the next free id. `rebuildLibraryIndex()` caches names for the menus at boot and after any change; payloads load on selection into the shared `libScratch` union. `restore_default_settings()` leaves libraries intact.
 
 The LED current-limit calibration changed without a settings-version bump because the persisted byte layout did not change. Existing saved profiles keep their selected `LedCurrentLimitMode`, but the runtime budget for each numbered mode now follows the hardware-specific calibrated table above.
 
@@ -468,7 +468,7 @@ The GEM menu is built around persistent callback metadata:
 
 Current top-level user pages are:
 
-- `Layout Creator` (with `Tuning`, `Layout` > `Steps`/`Gral`, `Color` > `Degrees`/`Gral`, `Root Key`, and `Root Freq` beneath it)
+- `Layouts` (top page: current tuning/layout labels, the combined `Gral` editor with tuning-period fields, `Generator`/`Naturals`/`Offset` lattice fields, and the live group colors; preset `Save...`/`Delete`; `Root Key` and `Root Freq`; a `More...` page holding the `Tuning`, `Layout` > `Steps`, and `Color` > `Degrees` detail pages; then the named layout presets)
 - `Scales` (with a `Create` > `Degrees`/`Gral` branch)
 - `Colors & LEDs`
 - `Synth Options`
