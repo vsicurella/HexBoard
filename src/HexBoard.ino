@@ -767,17 +767,157 @@ inline bool vectorsForSize(int period, int generator, int size, Vectors& out) {
 }
 
 /*
-    Split the generator chain into color groups. Group 0 holds the
-    `size` nominal ("white key") degrees; the remaining degrees are
-    chunked greedily by the largest valid MOS size that fits, which
-    reproduces the natural accidental tiers (e.g. 12 EDO size 7 ->
-    groups of 7 + 5). `offset` rotates the chain so that `offset`
-    generators sit below the root. Writes the group index of every
-    degree into groupOfDegree[] (size >= period) and each group's
-    size into groupSizes[] (size >= maxGroups).
-    Returns the group count, or 0 if generator and period are not
-    coprime (the chain would not visit every degree).
+    The default color grouping follows Erv Wilson's scheme as
+    implemented in the MosScaleCircleComponent reference: two candidate
+    layouts of group sizes are built (a "nested" and a "complimentary"
+    tiling of the accidental degrees), the lower-scoring one is kept,
+    and it is arranged symmetrically about the nominal group. Group 0
+    is always the `size` nominal ("white key") degrees. Ported from
+    ScaleStructure::getNestedSizeGrouping / getComplimentarySizeGrouping
+    / useSuggestedSizeGrouping and Symmetry.h::arrangeSymmetrically.
+    All groupings are stored as indices into info.sizes[] (ascending
+    valid MOS sizes, which always includes 1 so the tilings terminate).
   */
+inline uint8_t gralNestedGrouping(const MosInfo& info, int period, int sizeIndex, uint8_t out[]) {
+  uint8_t n = 0;
+  out[n++] = static_cast<uint8_t>(sizeIndex);
+  int scaleSize = info.sizes[sizeIndex];
+  int notesLeft = period - scaleSize;
+  int subInd = sizeIndex;
+  int subSize = (scaleSize > 1) ? scaleSize : 1;
+  int guard = 0;
+  while (notesLeft > 0 && n < GRAL_MAX_ENTRIES && guard++ < 8 * GRAL_MAX_ENTRIES) {
+    int q = (subSize > 0) ? notesLeft / subSize : 0;
+    int found = -1;
+    for (uint8_t i = 0; i < info.count; i++)
+      if (info.sizes[i] == notesLeft) { found = i; break; }
+    if (notesLeft <= subSize && found >= 0) {
+      out[n++] = static_cast<uint8_t>(found);
+      notesLeft = 0;
+    } else if (q >= 2) {
+      int numToAdd = (notesLeft % subSize == 0) ? q : (q - (q % 2));
+      for (int a = 0; a < numToAdd && n < GRAL_MAX_ENTRIES; a++) {
+        out[n++] = static_cast<uint8_t>(subInd);
+        notesLeft -= subSize;
+        if (subInd > 0) {
+          int stInd = subInd - 1;
+          int stSize = info.sizes[stInd];
+          if (stSize > 0 && notesLeft % stSize == 0) {
+            int q2 = notesLeft / stSize;
+            if (q2 % 2 == 0) {
+              for (int qn = 0; qn < q2 && n < GRAL_MAX_ENTRIES; qn++) {
+                out[n++] = static_cast<uint8_t>(stInd);
+                notesLeft -= stSize;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (subInd <= 0) break;
+    subSize = info.sizes[--subInd];
+  }
+  return n;
+}
+inline uint8_t gralComplimentaryGrouping(const MosInfo& info, int period, int sizeIndex, uint8_t out[]) {
+  uint8_t n = 0;
+  out[n++] = static_cast<uint8_t>(sizeIndex);
+  int scaleSize = info.sizes[sizeIndex];
+  int notesLeft = period - scaleSize;
+  int subInd = sizeIndex;
+  int subSize = (scaleSize > 1) ? scaleSize : 1;
+  int q = (subSize > 0) ? notesLeft / subSize : 0;
+  int numToAdd = (notesLeft % subSize == 0) ? q : (q - (q % 2));
+  int num = 0;
+  int guard = 0;
+  while (notesLeft > 0 && n < GRAL_MAX_ENTRIES && guard++ < 8 * GRAL_MAX_ENTRIES) {
+    if (subInd > 0) {
+      int stInd = subInd - 1;
+      int stSize = info.sizes[stInd];
+      if (stSize > 0 && notesLeft % stSize == 0) {
+        int q2 = notesLeft / stSize;
+        int groupSoFar = n - 1;
+        if (groupSoFar == 0 || q2 % 2 == 0) {
+          for (int qn = 0; qn < q2 && n < GRAL_MAX_ENTRIES; qn++) {
+            out[n++] = static_cast<uint8_t>(stInd);
+            notesLeft -= stSize;
+          }
+          break;
+        }
+      }
+    }
+    int found = -1;
+    for (uint8_t i = 0; i < info.count; i++)
+      if (info.sizes[i] == notesLeft) { found = i; break; }
+    if (notesLeft <= subSize && found >= 0) {
+      out[n++] = static_cast<uint8_t>(found);
+      notesLeft = 0;
+    } else if (q >= 0 && num < numToAdd) {
+      out[n++] = static_cast<uint8_t>(subInd);
+      notesLeft -= subSize;
+      num++;
+    } else if (notesLeft > 0) {
+      if (subInd <= 0) break;
+      subSize = info.sizes[--subInd];
+      q = (subSize > 0) ? notesLeft / subSize : 0;
+      numToAdd = (notesLeft % subSize == 0) ? q : (q - (q % 2));
+      num = 0;
+    }
+  }
+  return n;
+}
+// Reorder group sizes so the ring reads symmetrically about the nominal
+// (index 0 stays the center); falls back to the input order when a
+// symmetric arrangement is impossible.
+inline uint8_t gralArrangeSymmetrically(const uint8_t in[], uint8_t len, uint8_t out[]) {
+  if (len == 0) return 0;
+  out[0] = in[0];
+  if (len == 1) return 1;
+  bool isOdd = ((len - 1) % 2) != 0;
+  uint8_t uv[GRAL_MAX_ENTRIES], uc[GRAL_MAX_ENTRIES];
+  int u = 0;
+  for (int i = 1; i < len; i++) {
+    int f = -1;
+    for (int k = 0; k < u; k++) if (uv[k] == in[i]) { f = k; break; }
+    if (f < 0) { uv[u] = in[i]; uc[u] = 1; u++; } else uc[f]++;
+  }
+  if (u <= 1) { for (int i = 1; i < len; i++) out[i] = in[i]; return len; }
+  int oddCount = 0, oddValIdx = -1;
+  for (int k = 0; k < u; k++) if (uc[k] % 2 == 1) { oddCount++; oddValIdx = k; }
+  if ((isOdd && oddCount != 1) || (!isOdd && oddCount > 0)) {
+    for (int i = 1; i < len; i++) out[i] = in[i];  // not symmetric: keep order
+    return len;
+  }
+  int oddValue = isOdd ? uv[oddValIdx] : -1;
+  uint8_t sv[GRAL_MAX_ENTRIES];
+  for (int k = 0; k < u; k++) sv[k] = uv[k];
+  for (int a = 0; a < u; a++)
+    for (int b = a + 1; b < u; b++)
+      if (sv[b] > sv[a]) { uint8_t t = sv[a]; sv[a] = sv[b]; sv[b] = t; }
+  if (isOdd) {
+    int pos = -1;
+    for (int k = 0; k < u; k++) if (sv[k] == oddValue) { pos = k; break; }
+    if (pos > 0) { for (int k = pos; k > 0; k--) sv[k] = sv[k - 1]; sv[0] = static_cast<uint8_t>(oddValue); }
+  }
+  uint8_t sc[GRAL_MAX_ENTRIES];
+  for (int k = 0; k < u; k++) {
+    int f = 0;
+    for (int j = 0; j < u; j++) if (uv[j] == sv[k]) { f = j; break; }
+    sc[k] = uc[f];
+  }
+  int i = 1, valInd = u - 1, guard = 0;
+  bool increment = false;
+  while (i < len && guard++ < 8 * GRAL_MAX_ENTRIES) {
+    int cnt = sc[valInd];
+    int num = (valInd != 0) ? (cnt / 2) : cnt;
+    if (valInd == 0) increment = true;
+    for (int nn = 0; nn < num && i < len; nn++) out[i++] = sv[valInd];
+    if (increment) valInd++; else valInd--;
+    if (valInd < 0 || valInd >= u) break;
+  }
+  return len;
+}
 inline uint8_t degreeGroups(int period, int generator, int size, int offset,
                             uint8_t groupOfDegree[], uint8_t groupSizes[],
                             uint8_t maxGroups) {
@@ -787,24 +927,35 @@ inline uint8_t degreeGroups(int period, int generator, int size, int offset,
   if (size < 1 || size > period || maxGroups < 1) return 0;
 
   MosInfo info;
-  mosProperties(period, generator, info);
+  if (!mosProperties(period, generator, info)) return 0;
 
-  uint8_t count = 0;
-  groupSizes[count++] = static_cast<uint8_t>(size);
-  int remaining = period - size;
-  while (remaining > 0 && count < maxGroups) {
-    int chunk = remaining;
-    for (int i = info.count - 1; i >= 0; i--) {
-      if (info.sizes[i] <= remaining) {
-        chunk = info.sizes[i];
-        break;
-      }
-    }
-    groupSizes[count++] = static_cast<uint8_t>(chunk);
-    remaining -= chunk;
+  int sizeIndex = -1;
+  for (uint8_t i = 0; i < info.count; i++)
+    if (info.sizes[i] == size) { sizeIndex = i; break; }
+  if (sizeIndex < 0) return 0;
+
+  // pick the lower-scoring of the two candidate tilings, then arrange it
+  uint8_t nested[GRAL_MAX_ENTRIES], comp[GRAL_MAX_ENTRIES];
+  uint8_t nlen = gralNestedGrouping(info, period, sizeIndex, nested);
+  uint8_t clen = gralComplimentaryGrouping(info, period, sizeIndex, comp);
+  const uint8_t* chosen = nested;
+  uint8_t chosenLen = nlen;
+  int scoreN = static_cast<int>(nested[0]) - static_cast<int>(nested[nlen - 1]) + nlen;
+  int scoreC = static_cast<int>(comp[0]) - static_cast<int>(comp[clen - 1]) + clen;
+  if (scoreC < scoreN) { chosen = comp; chosenLen = clen; }
+
+  uint8_t arranged[GRAL_MAX_ENTRIES];
+  uint8_t count = gralArrangeSymmetrically(chosen, chosenLen, arranged);
+  if (count == 0) return 0;
+  if (count > maxGroups) count = maxGroups;  // clamp; tail folded into last group
+
+  int assigned = 0;
+  for (uint8_t g = 0; g < count; g++) {
+    groupSizes[g] = info.sizes[arranged[g]];
+    assigned += groupSizes[g];
   }
-  if (remaining > 0) {  // ran out of group slots; absorb the tail
-    groupSizes[count - 1] = static_cast<uint8_t>(groupSizes[count - 1] + remaining);
+  if (assigned < period) {  // only when clamped: keep every degree colored
+    groupSizes[count - 1] = static_cast<uint8_t>(groupSizes[count - 1] + (period - assigned));
   }
 
   int ind = 0;

@@ -95,7 +95,7 @@ The main sections are marked with `// @...` tags in `src/HexBoard.ino`:
 - `@helpers`: small utility functions
 - `@defaults`: editable runtime defaults
 - `@microtonal`: tuning definitions, envelope metadata, custom EDO support
-- `@gralMath`: integer math for Erv Wilson's generalized keyboard ("Gral") model — MOS sizes, hex lattice step vectors, and generator-chain color groups from period/generator/size/offset parameters
+- `@gralMath`: integer math for Erv Wilson's generalized keyboard ("Gral") model — MOS sizes, hex lattice step vectors, and generator-chain color groups from period/generator/size/offset parameters. The default color/degree grouping ports the MosScaleCircleComponent reference faithfully: `degreeGroups()` builds two candidate group-size tilings (`gralNestedGrouping` / `gralComplimentaryGrouping`), keeps the lower-scoring one by `(sizeIndexRange + groupCount)`, and reorders it with `gralArrangeSymmetrically` about the nominal group (e.g. 22edo gen 13 size 7 gives four groups `7,5,5,5`, not the three a naive greedy tiling produces)
 - `@layout`: isomorphic layout definitions
 - `@scales`: scale definitions
 - `@palettes`: color and palette logic
