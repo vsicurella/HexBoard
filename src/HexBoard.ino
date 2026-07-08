@@ -9092,16 +9092,14 @@ GEMPage menuPageLayoutCreator("Layouts", menuPageMain);
 GEMItem menuGotoLayoutCreator("Layouts", menuPageLayoutCreator);
 GEMPage menuPageGralCombo("Gral", menuPageLayoutCreator);
 GEMItem menuGotoGralCombo("Gral", menuPageGralCombo);
-GEMPage menuPageLayoutMore("More", menuPageLayoutCreator);
-GEMItem menuGotoLayoutMore("More...", menuPageLayoutMore);
-GEMPage menuPageTuning("Tuning", menuPageLayoutMore);
+GEMPage menuPageTuning("Tuning", menuPageLayoutCreator);
 GEMItem menuGotoTuning("Tuning", menuPageTuning);
 GEMPage menuPageRootFreq("Root Frequency", menuPageLayoutCreator);
-GEMPage menuPageLayout("Layout", menuPageLayoutMore);
+GEMPage menuPageLayout("Layout", menuPageLayoutCreator);
 GEMItem menuGotoLayout("Layout", menuPageLayout);
 GEMPage menuPageLayoutSteps("Steps", menuPageLayout);
 GEMItem menuGotoLayoutSteps("Steps", menuPageLayoutSteps);
-GEMPage menuPageLCColor("Color", menuPageLayoutMore);
+GEMPage menuPageLCColor("Color", menuPageLayoutCreator);
 GEMItem menuGotoLCColor("Color", menuPageLCColor);
 GEMPage menuPageColorDegrees("Degrees", menuPageLCColor);
 GEMItem menuGotoColorDegrees("Degrees", menuPageColorDegrees);
@@ -11727,7 +11725,6 @@ void createSynthPresetMenuItems() {
 }
 
 void setupTuningMenuPage() {
-  menuPageLayoutMore.addMenuItem(menuGotoTuning);
   menuPageTuning.addMenuItem(menuItemTuningNowDetail);
   menuPageTuning.addMenuItem(menuItemTuningSeparator);
   createTuningMenuItems();
@@ -11739,7 +11736,6 @@ void setupTuningMenuPage() {
 }
 
 void setupLayoutMenuPage() {
-  menuPageLayoutMore.addMenuItem(menuGotoLayout);
   menuPageLayout.addMenuItem(menuItemLayoutNowDetail);
   menuPageLayout.addMenuItem(menuGotoLayoutSteps);
   menuPageLayout.addMenuItem(menuItemLayoutSaveAs);
@@ -11773,17 +11769,18 @@ void setupGralComboMenuPage() {
 void setupLayoutCreatorMenuPage() {
   menuPageMain.addMenuItem(menuGotoLayoutCreator);
   menuPageLayoutCreator.addMenuItem(menuGotoGralCombo);
+  menuPageLayoutCreator.addMenuItem(menuGotoTuning);
+  menuPageLayoutCreator.addMenuItem(menuGotoLayout);
+  menuPageLayoutCreator.addMenuItem(menuGotoLCColor);
   menuPageLayoutCreator.addMenuItem(menuItemPresetSave);
   menuPageLayoutCreator.addMenuItem(menuItemPresetDelete);
   menuPageLayoutCreator.addMenuItem(menuItemRootKey);
   menuPageLayoutCreator.addMenuItem(menuItemRootFreq);
-  menuPageLayoutCreator.addMenuItem(menuGotoLayoutMore);
   menuPageLayoutCreator.addMenuItem(menuItemPresetSeparator);
   // named user presets are appended by createLayoutCreatorMenuItems()
   setupGralComboMenuPage();
   setupTuningMenuPage();
   setupLayoutMenuPage();
-  menuPageLayoutMore.addMenuItem(menuGotoLCColor);
   menuPageLCColor.addMenuItem(menuGotoColorDegrees);
   menuPageColorEdit.addMenuItem(menuItemColorHue);
   menuPageColorEdit.addMenuItem(menuItemColorSat);

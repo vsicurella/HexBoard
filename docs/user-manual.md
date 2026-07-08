@@ -98,7 +98,7 @@ Everything that defines the mapping of the board lives here: the tuning, the lay
 - `Delete` removes the currently loaded preset from the library. It does nothing (beyond a log message) when no preset is loaded.
 - `Root Key` picks which physical button is the first scale degree. Press the key you want on the board (it blinks white while everything else dims), or turn the knob; click to confirm, or press a side command button to cancel.
 - `Root Freq` opens a settings page with `Hz` and `+0.01 Hz` spinners that retune the board live (default `261.63`, middle C).
-- `More...` holds the detail pages — `Tuning`, `Layout`, and `Color` — described below.
+- `Tuning`, `Layout`, and `Color` open the detail pages described below.
 - After the separator, your named layout presets: selecting one applies its tuning, layout, and colors together and switches the color mode to `Custom` so the saved colors show.
 
 #### Layouts > Gral
@@ -114,7 +114,7 @@ The combined editor builds an equal temperament and its generalized-keyboard (Gr
 
 Every change applies to the board live — play while you dial it in. The tuning takes an automatic name (`15edo` for octave periods, `10ed(3/2)` or `13ed1902c` otherwise), editing switches the color mode to `Custom`, and invalid combinations are skipped, keeping the last valid layout. The page always opens showing the active state's values. To keep the result, name it with `Save...` on the `Layouts` page.
 
-#### Layouts > More > Tuning
+#### Layouts > Tuning
 
 Shows the current tuning name at the top, then:
 
@@ -124,7 +124,7 @@ Shows the current tuning name at the top, then:
 
 Choosing a factory tuning also resets the layout to the first valid layout for that tuning and the scale to chromatic / none.
 
-#### Layouts > More > Layout
+#### Layouts > Layout
 
 Shows the current layout name, then:
 
@@ -134,7 +134,7 @@ Shows the current layout name, then:
 
 Changing layout remaps button pitches. The screen orientation may also change to match the selected layout.
 
-#### Layouts > More > Color
+#### Layouts > Color
 
 - `Degrees` lists every scale degree with its current color as a hex code. Selecting one opens an editor with `Hue` / `Sat` / `Val` spinners that preview live on the board; `Done` keeps the color. Editing switches the color mode to `Custom`. (The per-group colors live on the `Layouts` > `Gral` page.)
 
