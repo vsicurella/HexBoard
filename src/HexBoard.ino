@@ -273,6 +273,7 @@ byte applyLEDLevel(byte value, byte level) {
 byte CC74value = 0;
 byte defaultMidiChannel = 1;
 byte layoutRotation = 0;
+byte screenRotation = 0;  // 90-deg display offset on top of the layout base
 
 byte arpeggiatorDivision = 32;  // denominator of whole-note duration (1/32 by default)
 byte synthBPM = 120;
@@ -7476,7 +7477,7 @@ struct ProfileFileHeader {
   uint32_t crc32;  // CRC32 of the ProfileRecord that follows
 };
 
-constexpr uint8_t CURRENT_SETTINGS_VERSION = 12;
+constexpr uint8_t CURRENT_SETTINGS_VERSION = 13;  // 13: PaletteCenterOnKey slot -> ScreenRotation
 constexpr uint8_t PROFILE_COUNT = 9;
 constexpr uint8_t DEFAULT_PROFILE_INDEX = 0;
 
@@ -7519,7 +7520,7 @@ enum class SettingKey : uint8_t {
   MirrorLeftRight,
   MirrorUpDown,
   ScaleLock,
-  PaletteCenterOnKey,
+  ScreenRotation,  // reclaimed slot (was retired PaletteCenterOnKey)
   WheelAltMode,
   PBSticky,
   ModSticky,
@@ -7731,7 +7732,7 @@ const uint8_t factoryDefaults[NUM_SETTINGS] = {
   /* MirrorLeftRight              */ 0,
   /* MirrorUpDown                 */ 0,
   /* ScaleLock                    */ 0,
-  /* PaletteCenterOnKey           */ 1,
+  /* ScreenRotation               */ 0,
   /* WheelAltMode                 */ 0,
   /* PBSticky                     */ 0,
   /* ModSticky                    */ 0,
@@ -9946,6 +9947,23 @@ PersistentCallbackInfo callbackInfoLayoutRotation = {
 };
 GEMItem menuItemSelectLayoutRotation("Rotate: ", layoutRotation, selectLayoutRotation, universalSaveCallback,
                                      reinterpret_cast<void*>(&callbackInfoLayoutRotation));
+// A second control for the top Layouts page (shares the same variable
+// and select as the detail-page item above).
+GEMItem menuItemRotateLayoutMain("Rotate Layout", layoutRotation, selectLayoutRotation, universalSaveCallback,
+                                 reinterpret_cast<void*>(&callbackInfoLayoutRotation));
+
+// Screen rotation: 90-deg display offset applied on top of the layout's
+// portrait/landscape base orientation.
+SelectOptionByte optionByteScreenRotation[] = { { "0 Deg", 0 }, { "90 Deg", 1 }, { "180 Deg", 2 }, { "270 Deg", 3 } };
+GEMSelect selectScreenRotation(4, optionByteScreenRotation);
+PersistentCallbackInfo callbackInfoScreenRotation = {
+  static_cast<uint8_t>(SettingKey::ScreenRotation),
+  reinterpret_cast<void*>(&screenRotation),
+  nullptr,
+  updateLayoutAndRotate
+};
+GEMItem menuItemRotateScreen("Rotate Screen", screenRotation, selectScreenRotation, universalSaveCallback,
+                             reinterpret_cast<void*>(&callbackInfoScreenRotation));
 
 // Layout mirroring toggles
 PersistentCallbackInfo callbackInfoMirrorLR = {
@@ -10692,6 +10710,7 @@ void syncSettingsToRuntime() {
   // the parametric musical state comes from the active profile record
   applyMusicalState(profileRecords[activeProfileIndex]);
   layoutRotation = settingValue(SettingKey::LayoutRotation) % 6;
+  screenRotation = settingValue(SettingKey::ScreenRotation) & 3;
   mirrorLeftRight = settingEnabled(SettingKey::MirrorLeftRight);
   mirrorUpDown = settingEnabled(SettingKey::MirrorUpDown);
   scaleLock = settingEnabled(SettingKey::ScaleLock);
@@ -10845,7 +10864,11 @@ void showOnlyValidScaleChoices() {
 }
 void updateLayoutAndRotate() {
   applyLayout();
-  u8g2.setDisplayRotation(layoutState.isPortrait ? U8G2_R2 : U8G2_R1);  // and landscape / portrait rotation
+  // Base orientation from the layout (portrait = R2 / 180 deg, landscape
+  // = R1 / 90 deg), plus the user's Rotate Screen offset in 90-deg steps.
+  static const u8g2_cb_t* const rots[4] = { U8G2_R0, U8G2_R1, U8G2_R2, U8G2_R3 };
+  uint8_t base = layoutState.isPortrait ? 2 : 1;
+  u8g2.setDisplayRotation(rots[(base + screenRotation) & 3]);
 }
 /*
     This procedure is run when a layout is selected via the menu.
@@ -11772,6 +11795,8 @@ void setupLayoutCreatorMenuPage() {
   menuPageLayoutCreator.addMenuItem(menuGotoTuning);
   menuPageLayoutCreator.addMenuItem(menuGotoLayout);
   menuPageLayoutCreator.addMenuItem(menuGotoLCColor);
+  menuPageLayoutCreator.addMenuItem(menuItemRotateLayoutMain);
+  menuPageLayoutCreator.addMenuItem(menuItemRotateScreen);
   menuPageLayoutCreator.addMenuItem(menuItemPresetSave);
   menuPageLayoutCreator.addMenuItem(menuItemPresetDelete);
   menuPageLayoutCreator.addMenuItem(menuItemRootKey);

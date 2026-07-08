@@ -274,10 +274,10 @@ Per-slot files mean auto-save rewrites only slot 0's ~1 KB and a corrupt or miss
 
 Important implementation details:
 
-- `CURRENT_SETTINGS_VERSION` is currently `12`
+- `CURRENT_SETTINGS_VERSION` is currently `13` (v13 reclaimed the retired `PaletteCenterOnKey` slot for `ScreenRotation`)
 - version `12` intentionally does not migrate the legacy combined `/settings.dat` (v11 and older); that file is deleted on boot and factory defaults apply. Future record-layout changes should add migrations near `load_profiles()`
 - when adding a `SettingKey`, also bump `SETTINGS_SLOT_BYTES` in `@persistenceModel` (a `static_assert` will remind you)
-- the LED current-limit default is `1.5 A`; its internal limiter budget is hardware-specific so `V1.1` and `V1.2` boards land near the same actual USB-side draw
+- the LED current-limit default is `500 mA` (lowered from upstream's `1.5 A` on this branch to keep weak USB hosts out of the supply-ripple/brownout regime); its internal limiter budget is hardware-specific so `V1.1` and `V1.2` boards land near the same actual USB-side draw
 - the LED current-limit calibration did not bump `CURRENT_SETTINGS_VERSION` because no persisted bytes were added, removed, or reordered
 - the Synth Options `Drive` setting is stored as `SynthDrive`; factory default is `Off`
 - onboard synth wheel effect is stored as `SynthModTarget` and `SynthModAmount`; factory defaults are `Tone` and `100%`; valid runtime targets are `Tone`, `Vibrato`, and `Pitch`

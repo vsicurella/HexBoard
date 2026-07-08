@@ -94,11 +94,13 @@ The main menu includes:
 Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor. The page's title line summarizes the current state — `Layouts - 12edo, Gral 7/12/7` (generator/period/naturals), or the layout's name when it is not Gral-derived. Below it:
 
 - `Gral` opens the combined layout editor (next section).
+- `Tuning`, `Layout`, and `Color` open the detail pages described below.
+- `Rotate Layout` turns the note mapping on the hex grid in 60° steps (the same control also lives on the `Layout` detail page next to the mirror toggles).
+- `Rotate Screen` turns the OLED display in 90° steps, on top of the layout's own portrait/landscape orientation.
 - `Save...` stores the whole picture — the tuning, the layout, and the colors — as a named layout preset, opening the name editor pre-filled with the tuning's name.
 - `Delete` removes the currently loaded preset from the library. It does nothing (beyond a log message) when no preset is loaded.
 - `Root Key` picks which physical button is the first scale degree. Press the key you want on the board (it blinks white while everything else dims), or turn the knob; click to confirm, or press a side command button to cancel.
 - `Root Freq` opens a settings page with `Hz` and `+0.01 Hz` spinners that retune the board live (default `261.63`, middle C).
-- `Tuning`, `Layout`, and `Color` open the detail pages described below.
 - After the separator, your named layout presets: selecting one applies its tuning, layout, and colors together and switches the color mode to `Custom` so the saved colors show.
 
 #### Layouts > Gral
