@@ -11500,6 +11500,20 @@ GEMSpinner spinnerColorByte(spinnerBoundariesByteVal);
 GEMItem menuItemColorHue("Hue", colorEditHue, spinnerColorHue, colorEditChanged);
 GEMItem menuItemColorSat("Sat", colorEditSat, spinnerColorByte, colorEditChanged);
 GEMItem menuItemColorVal("Val", colorEditVal, spinnerColorByte, colorEditChanged);
+// Per-detent previews so the board updates live while turning the knob,
+// not only after the value is confirmed.
+void previewColorHue(GEMPreviewCallbackData previewData) {
+  colorEditHue = previewData.previewValInt;
+  colorEditChanged();
+}
+void previewColorSat(GEMPreviewCallbackData previewData) {
+  colorEditSat = previewData.previewValInt;
+  colorEditChanged();
+}
+void previewColorVal(GEMPreviewCallbackData previewData) {
+  colorEditVal = previewData.previewValInt;
+  colorEditChanged();
+}
 void colorEditDone() {
   markSettingsDirty();
   refreshColorDegreeLabels();
@@ -11807,9 +11821,9 @@ void setupLayoutCreatorMenuPage() {
   setupTuningMenuPage();
   setupLayoutMenuPage();
   menuPageLCColor.addMenuItem(menuGotoColorDegrees);
-  menuPageColorEdit.addMenuItem(menuItemColorHue);
-  menuPageColorEdit.addMenuItem(menuItemColorSat);
-  menuPageColorEdit.addMenuItem(menuItemColorVal);
+  addPreviewMenuItem(menuPageColorEdit, menuItemColorHue, previewColorHue);
+  addPreviewMenuItem(menuPageColorEdit, menuItemColorSat, previewColorSat);
+  addPreviewMenuItem(menuPageColorEdit, menuItemColorVal, previewColorVal);
   menuPageColorEdit.addMenuItem(menuItemColorEditDone);
   menuPageRootFreq.addMenuItem(menuItemRootHz);
   menuPageRootFreq.addMenuItem(menuItemRootFine);
