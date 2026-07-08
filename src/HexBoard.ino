@@ -12138,7 +12138,16 @@ void dealWithRotary() {
     }
   }
 
-  if (activeModal != ModalKind::None) {
+  if (screenSaverOn) {
+    // While the display is asleep, the first knob input only wakes it --
+    // it must not reach the menu or a modal editor. A completed turn or a
+    // button release counts as that wake gesture and is consumed here.
+    // (The 2 s panic hold above still works blind, for stuck notes.)
+    if (justReleased || storeRotaryTurn != 0) {
+      screenTime = 0;       // wake on the next screenSaver() pass
+      storeRotaryTurn = 0;  // consume the turn without applying it
+    }
+  } else if (activeModal != ModalKind::None) {
     // an open modal editor swallows all input the panic hold didn't take
     if (justReleased && !rotaryPanicSuppressClick) {
       modalHandleKey(MODAL_OK);

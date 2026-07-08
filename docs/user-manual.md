@@ -72,7 +72,9 @@ The encoder controls the OLED menu:
 - Press: confirm / enter
 - Hold for about `2 seconds`: panic stop
 
-The panic stop sends note-off style cleanup and clears active output. It is the fastest way to recover from stuck notes or a hung performance state.
+The panic stop sends note-off style cleanup and clears active output. It is the fastest way to recover from stuck notes or a hung performance state. It works even while the display is asleep.
+
+When the display has dimmed to its screensaver, the first turn or click only wakes it back up; it does not move the menu or change a value. The next input after that behaves normally.
 
 ## OLED Menu Overview
 
