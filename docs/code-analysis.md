@@ -468,7 +468,7 @@ The GEM menu is built around persistent callback metadata:
 
 Current top-level user pages are:
 
-- `Layouts` (top page: title line shows the tuning + Gral shape; the combined `Gral` editor with tuning-period fields, coprime-restricted `Generator`, MOS-restricted `Naturals`, `Offset`, and the live group colors; the `Tuning`, `Layout` > `Steps`, and `Color` > `Degrees` detail pages; preset `Save...`/`Delete`; `Root Key` and `Root Freq`; then the named layout presets)
+- `Layouts` (top page: title line shows the tuning + Gral shape; the combined `Gral` editor with tuning-period fields, coprime-restricted `Generator`, MOS-restricted `Naturals`, `Offset`, and the live group colors; the `Tuning`, `Steps` (manual step vectors, layout presets, mirror/rotate), and `Color` > `Degrees` detail pages; preset `Save...`/`Delete`; `Root Key` and `Root Freq`; then the named layout presets)
 - `Scales` (with a `Create` > `Degrees`/`Gral` branch)
 - `Colors & LEDs`
 - `Synth Options`

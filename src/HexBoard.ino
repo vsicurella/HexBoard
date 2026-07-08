@@ -9096,10 +9096,11 @@ GEMItem menuGotoGralCombo("Gral", menuPageGralCombo);
 GEMPage menuPageTuning("Tuning", menuPageLayoutCreator);
 GEMItem menuGotoTuning("Tuning", menuPageTuning);
 GEMPage menuPageRootFreq("Root Frequency", menuPageLayoutCreator);
-GEMPage menuPageLayout("Layout", menuPageLayoutCreator);
-GEMItem menuGotoLayout("Layout", menuPageLayout);
-GEMPage menuPageLayoutSteps("Steps", menuPageLayout);
-GEMItem menuGotoLayoutSteps("Steps", menuPageLayoutSteps);
+// The manual-steps layout page. Titled "Steps": its Across/Dn-Left
+// spinners sit directly on it (no extra sub-page), alongside the layout
+// presets, Save As, and mirror/rotate. (Variable keeps the Layout name.)
+GEMPage menuPageLayout("Steps", menuPageLayoutCreator);
+GEMItem menuGotoLayout("Steps", menuPageLayout);
 GEMPage menuPageLCColor("Color", menuPageLayoutCreator);
 GEMItem menuGotoLCColor("Color", menuPageLCColor);
 GEMPage menuPageColorDegrees("Degrees", menuPageLCColor);
@@ -11774,16 +11775,14 @@ void setupTuningMenuPage() {
 
 void setupLayoutMenuPage() {
   menuPageLayout.addMenuItem(menuItemLayoutNowDetail);
-  menuPageLayout.addMenuItem(menuGotoLayoutSteps);
+  addPreviewMenuItem(menuPageLayout, menuItemStepsAcross, previewLayoutStepsAcross);
+  addPreviewMenuItem(menuPageLayout, menuItemStepsDnLeft, previewLayoutStepsDnLeft);
   menuPageLayout.addMenuItem(menuItemLayoutSaveAs);
   menuPageLayout.addMenuItem(menuItemLayoutSeparator);
   createLayoutMenuItems();
   menuPageLayout.addMenuItem(mirrorLeftRightGEMItem);
   menuPageLayout.addMenuItem(mirrorUpDownGEMItem);
   menuPageLayout.addMenuItem(menuItemSelectLayoutRotation);
-  // steps entry
-  addPreviewMenuItem(menuPageLayoutSteps, menuItemStepsAcross, previewLayoutStepsAcross);
-  addPreviewMenuItem(menuPageLayoutSteps, menuItemStepsDnLeft, previewLayoutStepsDnLeft);
 }
 
 // The combined Gral editor: tuning period fields, lattice fields,

@@ -94,8 +94,8 @@ The main menu includes:
 Everything that defines the mapping of the board lives here: the tuning, the layout vectors, the per-degree colors, and the root anchor. The page's title line summarizes the current state — `Layouts - 12edo, Gral 7/12/7` (generator/period/naturals), or the layout's name when it is not Gral-derived. Below it:
 
 - `Gral` opens the combined layout editor (next section).
-- `Tuning`, `Layout`, and `Color` open the detail pages described below.
-- `Rotate Layout` turns the note mapping on the hex grid in 60° steps (the same control also lives on the `Layout` detail page next to the mirror toggles).
+- `Tuning`, `Steps`, and `Color` open the detail pages described below.
+- `Rotate Layout` turns the note mapping on the hex grid in 60° steps (the same control also lives on the `Steps` page next to the mirror toggles).
 - `Rotate Screen` turns the OLED display in 90° steps, on top of the layout's own portrait/landscape orientation.
 - `Save...` stores the whole picture — the tuning, the layout, and the colors — as a named layout preset, opening the name editor pre-filled with the tuning's name.
 - `Delete` removes the currently loaded preset from the library. It does nothing (beyond a log message) when no preset is loaded.
@@ -126,11 +126,11 @@ Shows the current tuning name at the top, then:
 
 Choosing a factory tuning also resets the layout to the first valid layout for that tuning and the scale to chromatic / none.
 
-#### Layouts > Layout
+#### Layouts > Steps
 
-Shows the current layout name, then:
+Shows the current layout name, then defines a layout directly by its two step sizes:
 
-- `Steps` lets you define a layout directly by its two step sizes: `Across` (one hex to the right) and `Dn-Left` (one hex down-left). Changes apply to the board live as you turn each spinner, like the Gral editor.
+- `Across` (one hex to the right) and `Dn-Left` (one hex down-left) apply to the board live as you turn each spinner, like the Gral editor.
 - `Save As...` names the current layout into your layout library.
 - The factory layout list for the current tuning, then `Mirror Ver.` / `Mirror Hor.` / `Rotate`, then your named user layouts.
 
