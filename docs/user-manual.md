@@ -170,7 +170,7 @@ Options include:
 - `Rest Bright`
 - `Dim Bright`
 
-Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, `Diatonic`, and `Custom` (the user-edited degree color table from the `Layouts` editors). Every mode follows the active tuning's cents table, so they work in unequal tunings too. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
+Available color modes are `Rainbow`, `Tiered`, `Alt`, `Fifths`, `Piano`, `Alt Piano`, `Filament`, `Diatonic`, and `Custom`. `Custom` shows the per-degree color table — the colors the Gral editor auto-generates for each degree group and any per-degree edits from `Layouts` > `Color`. The Gral editor and the color editors switch to it automatically; it is also selectable here and is what the board restores on boot when you were last using your own colors. Every mode follows the active tuning's cents table, so they work in unequal tunings too. The animation list includes button, octave, by-note, star, splash, orbit, beams, reversed variants, and MIDI-in highlighting.
 
 `LED Limit` helps prevent power problems by lowering LED output when a bright setting would draw too much current. This matters most in bright modes such as `Filament` and `Diatonic`. `Off` leaves the LEDs uncapped and can cause resets at extreme brightness. The numbered limits use hardware-specific calibration tables for `V1.1` and `V1.2` boards. The factory default is `500 mA` (the USB 2.0 budget): on ordinary computer USB ports, higher budgets let the LED draw put audible ripple on the audio outputs and can sag the supply into a reset once the buzzer joins in. Raise the limit only on a verified supply such as a wall charger.
 
